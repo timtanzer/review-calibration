@@ -1,7 +1,7 @@
-import {guideView} from './guide.js'
+import {guideView} from './guide.js?v=4'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
-import {exportSheet} from './export.js'
-import {checkMaterials, checkState, classify, revisions} from './ledger.js?v=3'
+import {exportSheet} from './export.js?v=4'
+import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=4'
 
 const $ = id => document.getElementById(id)
 const main = $('main')
@@ -53,7 +53,7 @@ function welcome(message='') {
       <ol>
         <li><div><strong>Review independently</strong><p>Choose Retain if the record may qualify or you are unsure. Choose Exclude only if you can select a clear reason.</p></div></li>
         <li><div><strong>Check your decisions</strong><p>Each completed decision saves automatically. You can change it until you submit.</p></div></li>
-        <li><div><strong>Compare after submission</strong><p>Once both reviewers submit, you can see where your decisions differ and discuss them.</p></div></li>
+        <li><div><strong>Compare after submission</strong><p>Once the team is confirmed and everyone has submitted, compare decisions and discuss any differences.</p></div></li>
       </ol>
     </div></section>`
 }
@@ -185,39 +185,48 @@ function summary(reset=true) {
   const done=sheet.decisions.length
   const complete=missing()===-1
   const locked=!!sheet.submitted_at
-  const both=sheet.both_submitted
+  const shared=sheet.all_submitted===true
+  const peers=shared?sheet.peers:[]
+  const columns=shared?'team team'+sheet.team_size:''
+  const pending=sheet.team_size ?
+    'You can compare decisions once all '+sheet.team_size+' reviewers have submitted.' :
+    'Your decisions are locked. Comparisons open once the team is confirmed and everyone has submitted.'
   const rows=materials.cases.map(({id,title},i)=>{
     const d=mine(id)
-    const other=sheet.peer?.decisions.find(item=>item.case_id===id)
-    const result=both?classify(d,other):''
+    const others=peers.map(peer=>peer.decisions.find(item=>item.case_id===id))
+    const result=shared?classifyTeam(d,others):''
     const display=x=>x?'<strong>'+html(x.choice)+'</strong>'+(x.reason?'<small>'+html(label(x.reason))+'</small>':''):'<span class="unsaved">Undecided</span>'
-    return {result,view:`<li class="entry ${both?'paired':''}">
+    return {result,view:`<li class="entry ${columns}">
       ${button('goto','<span>'+html(id)+'</span>'+html(title),'title','data-index="'+i+'"')}
       <div><span class="who">You</span>${display(d)}</div>
-      ${both?'<div><span class="who">Reviewer '+sheet.peer.slot+'</span>'+display(other)+'</div><div class="'+(result==='Match'?'match':'different')+'">'+result+'</div>':''}
+      ${others.map((o,j)=>'<div><span class="who">Reviewer '+peers[j].slot+'</span>'+display(o)+'</div>').join('')}
+      ${shared?'<div class="'+(result==='Match'?'match':'different')+'">'+result+'</div>':''}
       </li>`}
   })
   const different=rows.filter(r=>r.result!=='Match')
   const outcomes=different.filter(r=>r.result==='Different outcome').length
-  const differenceText = (different.length===0 ? 'Your decisions and reasons match on all 15 records.' :
-    'You differed on '+different.length+' of 15 records. '+(outcomes===0? 'You agreed on which records to retain.' :
-    'You disagreed on whether to retain '+outcomes+(outcomes===1?' record.':' records.')))
+  const reasons=different.length-outcomes
+  const differenceText=different.length===0?'Everyone agreed on all 15 decisions and reasons.' :
+    'The team differed on '+different.length+' of 15 records. '+outcomes+
+    (outcomes===1?' decision differed':' decisions differed')+' and '+reasons+
+    (reasons===1?' difference concerned the exclusion reason alone.':' differences concerned exclusion reasons alone.')
   main.innerHTML=`<section class="summary"><div class="eyebrow">Reviewer calibration</div>
-    <h1>${both?'Compare decisions':locked?'Decisions submitted':'Review your decisions'}</h1>
-    <p class="lead">${both ? differenceText :
-      locked ? 'Submitted on '+html(stamp(sheet.submitted_at))+'. You can compare decisions once the other reviewer submits.' :
+    <h1>${shared?'Compare decisions':locked?'Decisions submitted':'Review your decisions'}</h1>
+    <p class="lead">${shared ? differenceText :
+      locked ? 'Submitted on '+html(stamp(sheet.submitted_at))+'. '+pending :
       complete ? 'All 15 decisions are saved. Select a title to make changes before submitting.' :
       done+' of 15 decisions saved. Select any title to return to the record.'}</p>
     <div class="actions">
-      ${both ? button('filter',diffOnly?'Show all records':'Show differences ('+different.length+')','primary') :
-        locked?button('refresh','Check for submission','primary'):
+      ${shared ? button('filter',diffOnly?'Show all records':'Show differences ('+different.length+')','primary') :
+        locked?button('refresh','Check for updates','primary'):
         complete?button('confirm',icon('lock')+' Submit decisions','primary'):
         button('resume','Continue screening '+icon('right'),'primary')}
       ${button('download',icon('save')+' Export my decisions','plain')}
+      ${materials.guide?.assignments ? button('plan','Your screening plan','link'):''}
     </div>
     <div id="alert" role="alert"></div>
-    <div class="headrow ${both?'paired':''}"><div>Practice record</div><div>You</div>${both?'<div>Reviewer '+sheet.peer.slot+'</div><div>Comparison</div>':''}</div>
-    <ol class="entries">${(both&&diffOnly?different:rows).map(r=>r.view).join('') || '<li>No differences to discuss.</li>'}</ol></section>`
+    <div class="headrow ${columns}"><div>Practice record</div><div>You</div>${peers.map(p=>'<div>Reviewer '+p.slot+'</div>').join('')}${shared?'<div>Comparison</div>':''}</div>
+    <ol class="entries">${(shared&&diffOnly?different:rows).map(r=>r.view).join('') || '<li>No differences to discuss.</li>'}</ol></section>`
   if(reset) jump()
   if(failure) showFailure()
   setBusy(waiting)
@@ -335,6 +344,7 @@ async function act(action,el) {
     $('reason').focus()
     return
   }
+  if(action==='plan') return openGuide('screening')
   if(action==='guide') return openGuide(lastSection)
   if(action==='topic') return openGuide(el.dataset.topic,el.dataset.block)
   if(action==='returnToWork') {
@@ -357,7 +367,7 @@ async function act(action,el) {
     button('csv','Download CSV','plain')+button('json','Download JSON','primary')+'</div>')
   if(['csv','json'].includes(action)) return download(action)
   if(action==='confirm') return dialog('Submit all 15 decisions?',
-    '<p>Submitting locks your decisions. You can compare responses once both reviewers have submitted.</p><div class="actions">'+
+    '<p>Submitting locks your decisions. Comparisons open when the team is confirmed and everyone has submitted.</p><div class="actions">'+
     button('close','Keep reviewing','plain')+button('submit','Submit and lock','primary')+'</div>')
   if(action==='submit') {
     modal.close()

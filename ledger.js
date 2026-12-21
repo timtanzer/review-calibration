@@ -18,7 +18,7 @@ export function checkState(next, m, prior) {
   }
   function validSheet(s) {
     verify(s.decisions)
-    if (![1,2].includes(s.slot) || s.decisions.length !== new Set(s.decisions.map(d=>d.case_id)).size ||
+    if (![1,2,3,4].includes(s.slot) || s.decisions.length !== new Set(s.decisions.map(d=>d.case_id)).size ||
         (s.submitted_at && (!Date.parse(s.submitted_at) || s.decisions.length !== m.cases.length)))
       throw Error('Invalid sheet')
   }
@@ -26,13 +26,40 @@ export function checkState(next, m, prior) {
   verify(next.history)
   if(next.save_check) verify([next.save_check],true)
   if (prior && prior.slot !== next.slot) throw Error('Reviewer changed')
-  if (!!next.peer !== next.both_submitted) throw Error('Inconsistent submission')
-  if (next.peer) {
-    validSheet(next.peer)
-    if (!next.submitted_at || !next.peer.submitted_at || next.peer.slot === next.slot)
-      throw Error('Unconfirmed submission')
+  // During a rolling deployment, never display comparisons from the legacy pair.
+  if (!Object.hasOwn(next, 'team_size') && !Object.hasOwn(next, 'peers')) {
+    if (!!next.peer !== next.both_submitted || next.slot>2) throw Error('Unexpected version')
+    if (next.peer) {
+      validSheet(next.peer)
+      if (!next.submitted_at || !next.peer.submitted_at || next.peer.slot===next.slot) throw Error('Invalid comparison')
+    }
+    return next
+  }
+  const {team_size:size, all_submitted:ready, peers}=next
+  if (![null,3,4].includes(size) || (size && next.slot>size) || typeof ready!=='boolean' ||
+      !Array.isArray(peers) || next.peer || next.both_submitted ||
+      (prior?.team_size && prior.team_size!==size) || (prior?.all_submitted && !ready))
+    throw Error('Invalid team')
+  if (!ready) {
+    if (peers.length) throw Error('Unexpected comparison')
+    return next
+  }
+  if (!size || !next.submitted_at || peers.length!==size-1) throw Error('Incomplete team')
+  const slots=new Set([next.slot])
+  for (const peer of peers) {
+    validSheet(peer)
+    if (!peer.submitted_at || peer.slot>size || slots.has(peer.slot) ||
+        Object.keys(peer).some(k=>!['slot','submitted_at','decisions'].includes(k)))
+      throw Error('Invalid comparison')
+    slots.add(peer.slot)
   }
   return next
+}
+
+export function classifyTeam(decision, others) {
+  const checks=others.map(other=>classify(decision,other))
+  if (checks.includes('Different outcome')) return 'Different outcome'
+  return checks.includes('Different reason')?'Different reason':'Match'
 }
 
 export function revisions(sheet) {

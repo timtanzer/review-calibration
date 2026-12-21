@@ -16,7 +16,7 @@ function quote(value) {
 // web export cannot silently replace a named reviewer's offline draft.
 export function exportSheet(state, format, materials) {
   const { cases, batch, criteria } = materials
-  if (!state || ![1, 2].includes(state.slot)) throw new Error('No reviewer selected.')
+  if (!state || ![1, 2, 3, 4].includes(state.slot)) throw new Error('No reviewer selected.')
   const reviewer = 'Reviewer ' + state.slot
   const submitted = state.submitted_at || null
   const entries = {}

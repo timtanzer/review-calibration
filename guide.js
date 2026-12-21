@@ -1,6 +1,9 @@
 // Content comes exclusively from the enrolled reviewer's Supabase session.
 export function guideView({root,guide,sheet,id,html,button,icon,onReturn}) {
-  const all=guide.sections
+  const assignment=guide.assignments?.[String(sheet.slot)]
+  const status=sheet.team_size?guide.teams?.[String(sheet.team_size)]:guide.teams?.open
+  const all=guide.sections.map(s=>s.id==='screening' && assignment && status?
+    {...s,blocks:[{title:'Your assignment',paragraphs:[assignment,status]},...s.blocks]}:s)
   const here=all.findIndex(s=>s.id===id)
   const section=all[here]
   const n=sheet.decisions.length
@@ -36,7 +39,7 @@ export function guideView({root,guide,sheet,id,html,button,icon,onReturn}) {
       <div class="readHead"><span class="eyebrow">Section ${here+1} of ${all.length}</span>
         ${button('printSection','Print section','link')}</div>
       <h1>${html(section.title)}</h1><p class="introText">${html(section.summary)}</p>
-      ${section.id==='start'?'<div class="starter">'+nav(all[1],'Read the criteria','plain')+saveCheck+'</div>':''}
+      ${section.id==='start'?'<div class="starter">'+nav(all[1],'Read the criteria','plain')+(assignment?nav(all.find(x=>x.id==='screening'),'Your screening plan','link'):'')+saveCheck+'</div>':''}
       ${section.blocks.map(render).join('')}
       <div class="guideBottom">${here?nav(all[here-1],'‹ '+all[here-1].title,'link'):'<span></span>'}
         ${here<all.length-1?nav(all[here+1],all[here+1].title+' ›','link'):launch}</div>
