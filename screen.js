@@ -1,0 +1,367 @@
+import {ready, provider, start, currentUser, login, logout, request} from './client.js'
+import {exportSheet} from './export.js'
+import {checkMaterials, checkState, classify, revisions} from './ledger.js'
+
+const $ = id => document.getElementById(id)
+const main = $('main')
+const modal = $('modal')
+const html = value => String(value).replace(/[&<>"']/g, ch =>
+  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch]))
+const stamp = iso => new Date(iso).toLocaleString('en-AU', {
+  dateStyle:'medium', timeStyle:'short'
+})
+const pad = n => String(n).padStart(2, '0')
+const label = reason => reason === 'E6 background' ?
+  'E6 background · Meta-analysis of underlying prevalence only' : reason
+const choices = ['Advance','Unclear','Exclude']
+const icons = {
+  Advance:'M4 12l5 5L20 6', Unclear:'M8 8a4 4 0 1 1 7 3c-2 1-3 2-3 4M12 19h.01',
+  Exclude:'M6 6l12 12M18 6 6 18', left:'M20 12H4m7-7-7 7 7 7',
+  right:'M4 12h16m-7-7 7 7-7 7', lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 15v2',
+  book:'M12 6C8 3 5 4 2 5v14c3-1 6-2 10 1 4-3 7-2 10-1V5c-4-1-7-2-10 1v14',
+  save:'M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5', user:'M5 21a7 7 0 0 1 14 0M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0'
+}
+const icon = name => '<svg width="19" height="19" aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[name]+'"/></svg>'
+const button = (act, text, cls='', extra='') =>
+  '<button data-act="'+act+'" class="'+cls+'" '+extra+'>'+text+'</button>'
+let materials, sheet, at=0, waiting=false, selecting=false, failure=null, scene='home'
+let demo=false, diffOnly=false
+const mine = id => sheet.decisions.find(d=>d.case_id===id)
+const missing = () => materials.cases.findIndex(c=>!mine(c.id))
+const safeState = data => checkState(data, materials, sheet)
+
+function welcome(message='') {
+  scene='home'
+  $('user').innerHTML='<span class="header-label">'+icon('lock')+' Reviewer access</span>'
+  main.innerHTML=`<section class="intro">
+    <div class="intro-copy">
+      <div class="eyebrow">Title and abstract screening</div>
+      <h1>Reviewer calibration</h1>
+      <p class="lead">Practise applying the screening criteria to 15 fictional records before the review begins.</p>
+      ${ready ? button('login','Continue with '+provider+' '+icon('right'),'primary sign') :
+       button('demo','Preview a sample record '+icon('right'),'primary sign')}
+      <p class="small" id="signin-info" role="status">${message ? html(message) : ready ?
+        'Use your approved account. You can resume on another device.' :
+        'Sign-in is being set up. The preview uses one separate example and saves nothing.'}</p>
+    </div>
+    <div class="how">
+      <h2>How it works</h2>
+      <ol>
+        <li><div><strong>Review independently</strong><p>Read each record and choose Advance, Unclear, or Exclude. Pick a reason for each exclusion.</p></div></li>
+        <li><div><strong>Check your decisions</strong><p>Each completed decision saves automatically. You can change it until you submit.</p></div></li>
+        <li><div><strong>Compare after submission</strong><p>Once both reviewers submit, you can see where your decisions differ and discuss them.</p></div></li>
+      </ol>
+    </div></section>`
+}
+
+function failedAccess(enrol=false, email='') {
+  $('user').innerHTML=button('out','Sign out','link')
+  main.innerHTML=`<section class="notice"><div class="eyebrow">Reviewer access</div>
+    <h1>${enrol ? 'Approval pending' : 'Unable to open your records'}</h1>
+    <p>${enrol ? 'Your account '+html(email)+' has signed in. Ask the study lead to confirm your reviewer access, then check again.' :
+      'Check your connection and try again. If the problem continues, sign out and sign in again.'}</p>
+    ${button('reload','Check again','primary')} ${button('out','Sign out','plain')}</section>`
+}
+
+function demoStart() {
+  demo=true
+  materials={cases:[{id:'Example',title:'Appointment availability in a community outpatient service',
+    abstract:'The service surveyed patients about how long they waited for an initial appointment. The report describes referral routes and the number of visits offered each month.'}],
+    reasons:['Outside the review topic','No relevant findings','Ineligible publication type']}
+  sheet={slot:0,decisions:[],history:[]}
+  at=0
+  record()
+}
+
+function header() {
+  $('user').innerHTML= demo ? button('leave','Close preview','plain') :
+    button('rules',icon('book')+' Criteria','link')+
+    button('account',icon('user')+' Reviewer '+sheet.slot,'plain')
+}
+
+function jump() {
+  main.focus({preventScroll:true})
+  window.scrollTo(0,0)
+}
+
+function banner() {
+  const done = sheet.decisions.length
+  return `<div class="topline"><div class="eyebrow">${demo?'Preview only · Nothing is saved': 'Reviewer calibration'}</div>
+    ${demo ? '' : button('summary',sheet.submitted_at ? 'View submission' : 'Review decisions','link')}</div>
+    ${demo ? '' : `<nav class="track" aria-label="Jump to a record">
+    <strong>${done} of ${materials.cases.length} saved</strong>
+    <div class="rail">${materials.cases.map(({id},i)=>
+      button('goto',pad(i+1),(mine(id)?'done ':'')+(at===i?'here':''),
+      'data-index="'+i+'" aria-label="Record '+(i+1)+(mine(id)?', saved':'')+'" '+(at===i?'aria-current="step"':''))).join('')}</div></nav>`}`
+}
+
+function record(reset=true) {
+  scene='record'
+  header()
+  const c=materials.cases[at]
+  const initial=mine(c.id)
+  const choice=selecting?'Exclude':initial?.choice
+  const locked=!!sheet.submitted_at
+  const ends=at===materials.cases.length-1
+  const showReason=choice==='Exclude'
+  const status=demo?'Preview only. Nothing is saved.' : locked?'Submitted · Read only' :
+    selecting?'Choose a reason to save this exclusion.' :
+    initial?'Saved · '+stamp(initial.saved_at):'Your decision saves automatically.'
+  main.innerHTML=`${banner()}
+    <section class="paper">
+      <article lang="${c.id==='C09'?'es':'en'}">
+        <div lang="en" class="flag"><span>${html(c.id)}</span> ${demo?'Sample record':('Practice record '+(at+1)+' of '+materials.cases.length)}</div>
+        <h1>${html(c.title)}</h1>
+        <h2 lang="en" class="eyebrow">Abstract</h2>
+        ${c.abstract?'<p class="abstract">'+html(c.abstract)+'</p>':
+          '<p class="absent">No abstract supplied. Use the title alone. Exclude only if it gives a clear reason.</p>'}
+      </article>
+      <aside>
+        <h2>Your decision</h2>
+        <p class="hint">Advance and Unclear both retain the record for full text.</p>
+        <div class="choices">${choices.map((x,i)=>button('choose',icon(x)+x+'<kbd>'+(i+1)+'</kbd>',x.toLowerCase(),
+           'data-choice="'+x+'" aria-pressed="'+(choice===x)+'" '+(locked?'disabled':''))).join('')}</div>
+        ${showReason?`<label for="reason">Exclusion reason</label>
+          <select id="reason" ${locked?'disabled':''}><option value="" disabled ${selecting?'selected':''}>Select a reason</option>
+          ${materials.reasons.map(r=>'<option value="'+html(r)+'" '+(!selecting&&initial?.reason===r?'selected':'')+'>'+html(label(r))+'</option>').join('')}</select>
+          ${selecting?button('cancel','Cancel change','link cancel'):'<p class="reasonText">'+html(label(initial.reason))+'</p>'}`:''}
+        <div id="status" role="status">${!selecting&&initial&&!demo?icon(locked?'lock':'Advance'):''}${html(status)}</div>
+      </aside>
+    </section>
+    ${demo?'<p class="hint">The sample and its short list of reasons are for demonstration only. The calibration records stay private.</p>':
+      `<div class="move">${button('previous',icon('left')+' Previous','plain',at===0?'disabled':'')}
+      ${button('next',(ends?'Review decisions':'Next record')+' '+icon('right'),'primary')}</div>`}
+    <div class="alerts" id="alert" role="alert"></div>`
+  if (reset) jump()
+  if (selecting) $('reason').focus()
+  if (failure) showFailure()
+  setBusy(waiting)
+}
+
+function setBusy(on) {
+  waiting=on
+  for (const b of document.querySelectorAll('main button,main select,#user button')) {
+    if (b.matches('[data-act="rules"]')) continue
+    if (on && !b.disabled) {b.dataset.busy='yes'; b.disabled=true}
+    if (!on && b.dataset.busy) {delete b.dataset.busy; b.disabled=false}
+  }
+}
+
+function summary(reset=true) {
+  scene='summary'
+  header()
+  selecting=false
+  const done=sheet.decisions.length
+  const complete=missing()===-1
+  const locked=!!sheet.submitted_at
+  const both=sheet.both_submitted
+  const rows=materials.cases.map(({id,title},i)=>{
+    const d=mine(id)
+    const other=sheet.peer?.decisions.find(item=>item.case_id===id)
+    const result=both?classify(d,other):''
+    const display=x=>x?'<strong>'+html(x.choice)+'</strong>'+(x.reason?'<small>'+html(label(x.reason))+'</small>':''):'<span class="unsaved">Undecided</span>'
+    return {result,view:`<li class="entry ${both?'paired':''}">
+      ${button('goto','<span>'+html(id)+'</span>'+html(title),'title','data-index="'+i+'"')}
+      <div><span class="who">You</span>${display(d)}</div>
+      ${both?'<div><span class="who">Reviewer '+sheet.peer.slot+'</span>'+display(other)+'</div><div class="'+(result==='Match'?'match':'different')+'">'+result+'</div>':''}
+      </li>`}
+  })
+  const different=rows.filter(r=>r.result!=='Match')
+  const outcomes=different.filter(r=>r.result==='Different outcome').length
+  const differenceText = (different.length===0 ? 'Your decisions and reasons match on all 15 records.' :
+    'You differed on '+different.length+' of 15 records. '+(outcomes===0? 'You agreed on which records to retain.' :
+    'You disagreed on whether to retain '+outcomes+(outcomes===1?' record.':' records.')))
+  main.innerHTML=`<section class="summary"><div class="eyebrow">Reviewer calibration</div>
+    <h1>${both?'Compare decisions':locked?'Decisions submitted':'Review your decisions'}</h1>
+    <p class="lead">${both ? differenceText :
+      locked ? 'Submitted on '+html(stamp(sheet.submitted_at))+'. You can compare decisions once the other reviewer submits.' :
+      complete ? 'All 15 decisions are saved. Select a title to make changes before submitting.' :
+      done+' of 15 decisions saved. Select any title to return to the record.'}</p>
+    <div class="actions">
+      ${both ? button('filter',diffOnly?'Show all records':'Show differences ('+different.length+')','primary') :
+        locked?button('refresh','Check for submission','primary'):
+        complete?button('confirm',icon('lock')+' Submit decisions','primary'):
+        button('resume','Continue screening '+icon('right'),'primary')}
+      ${button('download',icon('save')+' Export my decisions','plain')}
+    </div>
+    <div id="alert" role="alert"></div>
+    <div class="headrow ${both?'paired':''}"><div>Practice record</div><div>You</div>${both?'<div>Reviewer '+sheet.peer.slot+'</div><div>Comparison</div>':''}</div>
+    <ol class="entries">${(both&&diffOnly?different:rows).map(r=>r.view).join('') || '<li>No differences to discuss.</li>'}</ol></section>`
+  if(reset) jump()
+  if(failure) showFailure()
+  setBusy(waiting)
+}
+
+function dialog(title,body) {
+  modal.innerHTML=`<div class="dialoghead"><h2 id="modal-title">${title}</h2>
+    ${button('close',icon('Exclude'),'dismiss','aria-label="Close"')}</div>${body}`
+  if(!modal.open) modal.showModal()
+  modal.scrollTop=0
+}
+
+function showFailure() {
+  const conflict=failure.error?.code==='PT409'
+  const text=conflict?'This record or submission changed in another tab. Reload your saved decisions before continuing.':
+    'The server did not confirm this request. Check your connection, then check the saved version before continuing.'
+  if ($('status')) $('status').textContent='Save unconfirmed'
+  const note=failure.args?.p_choice?' Attempted decision for '+failure.args.p_case_id+' was '+failure.args.p_choice+
+    (failure.args.p_reason?' ('+label(failure.args.p_reason)+')':'')+'.':''
+  $('alert').innerHTML='<div class="warning"><p>'+html(text+note)+'</p>'+
+    button('recover','Check saved version','primary')+' '+button('reload','Reopen site','plain')+'</div>'
+  for(const el of document.querySelectorAll('main button:not(#alert button),main select,#user button')) el.disabled=true
+  $('alert').scrollIntoView({block:'nearest'})
+}
+
+async function send(name, args={}, returnTo=scene) {
+  if(waiting) return
+  const oldFailure=failure
+  setBusy(true)
+  if($('status')) $('status').textContent=name==='cal_save'?'Saving…':'Checking…'
+  try {
+    const next=safeState(await request(name,args))
+    if(name==='cal_save' && !next.decisions.some(d=>d.case_id===args.p_case_id &&
+      d.revision===args.p_revision+1 && d.choice===args.p_choice && d.reason===args.p_reason))
+      throw Error('Save mismatch')
+    if(name==='cal_submit' && !next.submitted_at) throw Error('Submission incomplete')
+    sheet=next
+    failure=null
+    selecting=false
+    setBusy(false)
+    if(sheet.submitted_at || returnTo==='summary') summary(false)
+    else record(false)
+    if(oldFailure){
+      const attempted=oldFailure.args
+      const actual=mine(attempted.p_case_id)
+      const same=attempted.p_choice?actual?.choice===attempted.p_choice && actual?.reason===attempted.p_reason:null
+      const note=attempted.p_choice ? (same?'Your decision was saved.':'The attempted change is absent. Check the saved decision and choose again if needed.') :
+        (sheet.submitted_at?'Submission confirmed.':'The saved version is shown. Review it before submitting.')
+      $('alert').innerHTML='<p class="warning">'+html(note)+'</p>'
+      $('alert').scrollIntoView({block:'nearest'})
+    }
+  } catch(error) {
+    setBusy(false)
+    failure={args:oldFailure?.args||args,error}
+    selecting=false
+    if(scene==='summary') summary(false)
+    else record(false)
+  }
+}
+
+function decide(choice,reason=null) {
+  if(waiting || failure || sheet.submitted_at) return
+  const id=materials.cases[at].id
+  const prior=mine(id)
+  if(choice==='Exclude' && !reason) {
+    if(prior?.choice==='Exclude') { $('reason').focus(); return }
+    selecting=true
+    record(false)
+    return
+  }
+  if(prior?.choice===choice && prior.reason===reason) {selecting=false;record(false);return}
+  selecting=false
+  if(demo){
+    sheet.decisions=[{case_id:id,choice,reason}]
+    record(false)
+    return
+  }
+  return send('cal_save',{p_case_id:id,p_choice:choice,p_reason:reason,p_revision:prior?.revision||0})
+}
+
+function download(format) {
+  const data=exportSheet(sheet,format,materials)
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([data],{type:format==='csv'?'text/csv;charset=utf-8':'application/json'}))
+  a.download='calibration-reviewer-'+sheet.slot+'-'+(sheet.submitted_at?'submitted':'draft')+'-'+new Date().toISOString().slice(0,10)+'.'+format
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+  modal.close()
+}
+
+async function act(action,el) {
+  if(action==='close') return modal.close()
+  if(action==='rules') return dialog('Screening criteria',materials.rules.map(r=>'<h3>'+html(r.title)+'</h3><p>'+html(r.text)+'</p>').join('')+'<p class="small">Criteria '+html(materials.criteria)+'</p>')
+  if(waiting) return
+  if(action==='leave'||action==='reload'){failure=null;return location.reload()}
+  if(action==='demo') return demoStart()
+  if(action==='login'){
+    el.disabled=true
+    try {await login()} catch {welcome('Sign-in could not start. Try again in a moment.')}
+    return
+  }
+  if(action==='out'){
+    if(modal.open) modal.close()
+    sheet=materials=null
+    $('user').replaceChildren()
+    main.textContent='Signing out…'
+    return logout()
+  }
+  if(action==='recover') return send('cal_state')
+  if(failure) return
+  if(action==='choose') return decide(el.dataset.choice)
+  if(action==='cancel'){selecting=false;return record(false)}
+  if(selecting && ['summary','next','previous','goto','account'].includes(action)){
+    $('status').textContent='Select a reason or cancel the change before leaving.'
+    $('reason').focus()
+    return
+  }
+  if(action==='account') return dialog('Reviewer '+sheet.slot,
+    '<p>Your completed decisions are stored on the server. Sign out before leaving a shared device.</p><div class="actions">'+
+    button('download',icon('save')+' Export my decisions','plain')+button('out','Sign out','primary')+'</div>')
+  if(action==='download') return dialog('Export my decisions',
+    '<p>The CSV lists your current decisions. The JSON file also includes your earlier choices and save times. Keep these files private.</p><div class="actions">'+
+    button('csv','Download CSV','plain')+button('json','Download JSON','primary')+'</div>')
+  if(['csv','json'].includes(action)) return download(action)
+  if(action==='confirm') return dialog('Submit all 15 decisions?',
+    '<p>Submitting locks your decisions. You can compare responses once both reviewers have submitted.</p><div class="actions">'+
+    button('close','Keep reviewing','plain')+button('submit','Submit and lock','primary')+'</div>')
+  if(action==='submit') {
+    modal.close()
+    return send('cal_submit',{p_revisions:revisions(sheet)})
+  }
+  if(action==='refresh') return send('cal_state')
+  if(action==='filter'){diffOnly=!diffOnly;return summary(false)}
+  if(action==='summary'|| (action==='next'&&at===materials.cases.length-1)) return summary()
+  if(action==='goto') at=Number(el.dataset.index)
+  else if(action==='previous'&&at>0) at--
+  else if(action==='next') at++
+  else if(action==='resume') at=Math.max(0,missing())
+  else return
+  record()
+}
+
+document.addEventListener('click',e=>{
+  const el=e.target.closest('button[data-act]')
+  if(el && !el.disabled) act(el.dataset.act,el)
+})
+document.addEventListener('change',e=>{
+  if(e.target.id==='reason' && materials.reasons.includes(e.target.value)) decide('Exclude',e.target.value)
+})
+document.addEventListener('keydown',e=>{
+  if(scene!=='record'||waiting||failure||modal.open||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.target.tagName==='SELECT') return
+  if(['1','2','3'].includes(e.key)){e.preventDefault();decide(choices[Number(e.key)-1])}
+  if(!demo && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();act(e.key==='ArrowRight'?'next':'previous')}
+})
+window.addEventListener('beforeunload',event=>{
+  if(!demo && (waiting || failure || selecting)) {event.preventDefault();event.returnValue=true}
+})
+window.addEventListener('pageshow',e=>{if(e.persisted) location.reload()})
+
+async function boot() {
+  if(window.self!==window.top){main.textContent='Open this site in its own tab.';return}
+  if(!ready) return welcome()
+  let user
+  try {
+    start()
+    user=await currentUser()
+    if(!user) return welcome()
+    materials=checkMaterials(await request('cal_materials'))
+    sheet=safeState(await request('cal_state'))
+    at=missing()
+    if(at===-1 || sheet.submitted_at) summary()
+    else record()
+  } catch(e) {
+    if(!user) return welcome('Sign-in could not be confirmed. Please try again in this tab.')
+    failedAccess(e.code==='42501',user.email)
+  }
+}
+boot()
