@@ -1,4 +1,4 @@
-import {guideView} from './guide.js?v=4'
+import {guideView} from './guide.js?v=5'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
 import {exportSheet} from './export.js?v=4'
 import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=4'

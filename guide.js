@@ -1,7 +1,8 @@
 // Content comes exclusively from the enrolled reviewer's Supabase session.
 export function guideView({root,guide,sheet,id,html,button,icon,onReturn}) {
   const assignment=guide.assignments?.[String(sheet.slot)]
-  const status=sheet.team_size?guide.teams?.[String(sheet.team_size)]:guide.teams?.open
+  const status=sheet.team_size?guide.teams?.[String(sheet.team_size)]:
+    sheet.submitted_at?'Your calibration is complete. Recruitment is open. Wait for confirmation of the team and your private file before starting study screening.':guide.teams?.open
   const all=guide.sections.map(s=>s.id==='screening' && assignment && status?
     {...s,blocks:[{title:'Your assignment',paragraphs:[assignment,status]},...s.blocks]}:s)
   const here=all.findIndex(s=>s.id===id)
