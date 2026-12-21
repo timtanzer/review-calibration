@@ -1,4 +1,5 @@
-import {guideView} from './guide.js?v=5'
+import {guideView} from './guide.js?v=6'
+import {studyWorkspace} from './study.js?v=6'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
 import {exportSheet} from './export.js?v=4'
 import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=4'
@@ -33,6 +34,15 @@ const route=slug=>history.replaceState({},'',location.pathname+(slug?'#'+slug:''
 const mine = id => id==='T01'?sheet.save_check:sheet.decisions.find(d=>d.case_id===id)
 const missing = () => materials.cases.findIndex(c=>!mine(c.id))
 const safeState = data => checkState(data, materials, sheet)
+const study=studyWorkspace({main,modal,html,button,dialog,icon,stamp,jump,request,setBusy,route,
+  context:()=>({sheet,materials}), active:()=>scene==='study', isBusy:()=>waiting})
+function enterStudy(){
+  if(scene!=='study' && scene==='summary') returnScene='summary'
+  checking=false
+  scene='study'
+  header()
+  return study.dashboard()
+}
 
 function welcome(message='') {
   scene='home'
@@ -40,8 +50,8 @@ function welcome(message='') {
   main.innerHTML=`<section class="intro">
     <div class="intro-copy">
       <div class="eyebrow">Title and abstract screening</div>
-      <h1>Reviewer calibration</h1>
-      <p class="lead">Read the reviewer guide and practise applying the screening criteria to 15 fictional records before the review begins.</p>
+      <h1>Reviewer workspace</h1>
+      <p class="lead">Read the guide, practise on 15 fictional records, and screen your assigned articles. Your progress is saved as you go.</p>
       ${ready ? button('login','Continue with '+provider+' '+icon('right'),'primary sign') :
        button('demo','Preview a sample record '+icon('right'),'primary sign')}
       <p class="small" id="signin-info" role="status">${message ? html(message) : ready ?
@@ -53,7 +63,7 @@ function welcome(message='') {
       <ol>
         <li><div><strong>Review independently</strong><p>Choose Retain if the record may qualify or you are unsure. Choose Exclude only if you can select a clear reason.</p></div></li>
         <li><div><strong>Check your decisions</strong><p>Each completed decision saves automatically. You can change it until you submit.</p></div></li>
-        <li><div><strong>Compare after submission</strong><p>Once the team is confirmed and everyone has submitted, compare decisions and discuss any differences.</p></div></li>
+        <li><div><strong>Compare after submission</strong><p>Discuss the practice cases together. Study decisions stay private until all independent assessments and repeats are locked.</p></div></li>
       </ol>
     </div></section>`
 }
@@ -79,6 +89,7 @@ function demoStart() {
 
 function header() {
   $('user').innerHTML= demo ? button('leave','Close preview','plain') :
+    (scene==='study'?button('returnToWork','Calibration','link'):button('study','My screening','link'))+
     (materials.guide&&scene!=='guide'?button('guide',icon('book')+' Guide','link'):'')+
     (scene==='guide'?'':button('rules','Criteria','link'))+
     button('account',icon('user')+' Reviewer '+sheet.slot,'plain')
@@ -329,25 +340,35 @@ async function act(action,el) {
     return
   }
   if(action==='out'){
+    if(scene==='study') study.leave()
     if(modal.open) modal.close()
     sheet=materials=null
     $('user').replaceChildren()
     main.textContent='Signing out…'
     return logout()
   }
+  if(scene==='study'){
+    if(action.startsWith('study:')) return study.action(action.slice(6),el)
+    if(!study.canLeave()) return
+    if(action==='account') return dialog('Reviewer '+sheet.slot,
+      '<p>Your confirmed decisions are kept on the server. Download the available backups from My screening. Sign out on shared devices.</p><div class="actions">'+button('out','Sign out','primary')+'</div>')
+    if(['guide','plan','returnToWork'].includes(action)) study.leave()
+  }
   if(action==='recover') return send('cal_state')
   if(failure) return
   if(action==='choose') return decide(el.dataset.choice)
   if(action==='cancel'){selecting=false;return record(false)}
-  if(selecting && ['summary','next','previous','goto','account','guide'].includes(action)){
+  if(selecting && ['summary','next','previous','goto','account','guide','study','plan'].includes(action)){
     $('status').textContent='Select a reason or cancel the change before leaving.'
     $('reason').focus()
     return
   }
+  if(action==='study') return enterStudy()
   if(action==='plan') return openGuide('screening')
   if(action==='guide') return openGuide(lastSection)
   if(action==='topic') return openGuide(el.dataset.topic,el.dataset.block)
   if(action==='returnToWork') {
+    if(scene==='study' && at<0) at=missing()
     if(returnScene==='summary'||at<0||sheet.submitted_at) return summary()
     return record()
   }
@@ -389,16 +410,18 @@ document.addEventListener('click',e=>{
   if(el && !el.disabled) act(el.dataset.act,el)
 })
 document.addEventListener('change',e=>{
+  if(scene==='study') return study.change(e)
   if(e.target.id==='mobileTopic') return openGuide(e.target.value)
   if(e.target.id==='reason' && materials.reasons.includes(e.target.value)) decide('Exclude',e.target.value)
 })
 document.addEventListener('keydown',e=>{
+  if(scene==='study') return study.key(e)
   if(scene!=='record'||waiting||failure||modal.open||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.target.tagName==='SELECT') return
   if(['1','2'].includes(e.key)){e.preventDefault();decide(choices[Number(e.key)-1])}
   if(!demo && !checking && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();act(e.key==='ArrowRight'?'next':'previous')}
 })
 window.addEventListener('beforeunload',event=>{
-  if(!demo && (waiting || failure || selecting)) {event.preventDefault();event.returnValue=true}
+  if(!demo && (waiting || failure || selecting || (scene==='study' && study.unsaved()))) {event.preventDefault();event.returnValue=true}
 })
 window.addEventListener('pageshow',e=>{if(e.persisted) location.reload()})
 
@@ -417,6 +440,7 @@ async function boot() {
     if(materials.guide && landing.startsWith('guide/') && materials.guide.sections.some(s=>s.id===landing.slice(6))) return openGuide(landing.slice(6))
     if(materials.guide && landing==='test-save' && !sheet.submitted_at){checking=true;return record()}
     if(landing==='decisions') return summary()
+    if(landing==='screening'||(sheet.submitted_at && !landing)) return enterStudy()
     if(materials.guide && !sheet.decisions.length && landing!=='calibration') return openGuide()
     if(at===-1 || sheet.submitted_at) summary()
     else record()

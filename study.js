@@ -1,0 +1,432 @@
+// Private study screens. Access, assignments, release times, and locks are enforced by the database.
+const $=id=>document.getElementById(id)
+const count=n=>n.toLocaleString('en-AU')
+const label=q=>({test:'Check automatic saving',A:'Block A',B:'Block B',C:'Block C',repeat:'Repeat assessments',remainder:'Remaining records'})[q]||
+  (q.startsWith('audit')?'Exclusion audit':'Full text')+q.replace(/^(audit|fulltext)/,'').replaceAll('-',' ')
+const validKey=q=>typeof q==='string'&&/^(test|A|B|C|repeat|remainder|(?:fulltext|audit)[a-z0-9-]*)$/.test(q)
+const valid=n=>Number.isSafeInteger(n)&&n>=0
+const requireOk=value=>{if(!value) throw Error('Study response could not be confirmed')}
+const same=(a,b)=>a.choice===b.choice&&(a.reason||null)===(b.reason||null)
+const fmt=s=>s<60?s+' sec':Math.floor(s/60)+' min '+s%60+' sec'
+const credit='The review uses a fixed library from 17 December 2026. Records may have changed since then. PubMed data. Courtesy of the U.S. National Library of Medicine. Abstracts may be protected by copyright. Use only within this review.'
+
+// Estimate engaged reading time. Never count a hidden tab or the wait for a server response.
+export function readingTimer(now=()=>performance.now()){
+  let total=0,last=0,until=0,running=false
+  const flush=t=>{if(running) total+=Math.max(0,Math.min(t,until)-last)
+    last=t}
+  function pause(){flush(now())
+    running=false}
+  function activity(){const t=now()
+    flush(t)
+    until=t+90000
+    running=true}
+  return {activity,pause,seconds(){flush(now())
+    return Math.min(86400,Math.round(total/1000))},reset(){pause()
+    total=0}}
+}
+export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,request,setBusy,route,context,active,isBusy}){
+  let board=null, current=null, choosing=false, failure=null, compare=null, importing=false
+  const btn=(a,t,cl='plain',attrs='')=>button('study:'+a,t,cl,attrs)
+  const call=(op,props={})=>request('study',{p:{op,...props}})
+  const clock=readingTimer()
+  const isTest=q=>q.queue==='test'
+  const isText=q=>q.queue.startsWith('fulltext')
+  const unsaved=()=>!!(choosing||failure||importing)
+  const pause=()=>clock.pause()
+  const tick=()=>{
+    if(!active()||!current||current.summary.submitted_at||isBusy()||failure||document.hidden||!document.hasFocus()||modal.open) return pause()
+    clock.activity()
+  }
+  for(const event of ['focus','pointerdown','keydown','pointermove','scroll','touchstart']) window.addEventListener(event,tick,{passive:true})
+  window.addEventListener('blur',pause)
+  document.addEventListener('visibilitychange',tick)
+  modal.addEventListener('close',tick)
+  function leave(){
+    current=board=compare=failure=null
+    choosing=false
+    clock.reset()
+  }
+  function canLeave(){
+    if(!unsaved()) return true
+    if(choosing){
+      if($('status')) $('status').textContent='Select a reason or cancel the change before leaving.'
+      $('studyReason')?.focus()
+    }else $('studyError')?.scrollIntoView({block:'nearest'})
+    return false
+  }
+  function checkQueue(q,key){
+    requireOk(q&&q.slot===context().sheet.slot&&validKey(q.queue)&&(!key||key===q.queue)&&
+      valid(q.total)&&q.total>0&&valid(q.done)&&q.done<=q.total&&valid(q.version)&&
+      (q.next==null||(valid(q.next)&&q.next>0&&q.next<=q.total))&&
+      (!q.submitted_at||(q.done===q.total&&Date.parse(q.submitted_at)))&&
+      typeof q.can_read==='boolean'&&typeof q.can_compare==='boolean')
+    return q
+  }
+  function checkResult(r,queue,pos){
+    const q=checkQueue(r.summary,queue),i=r.item
+    requireOk(q.can_read&&i&&i.pos===pos&&pos>=1&&pos<=q.total&&typeof i.title==='string'&&typeof i.abstract==='string'&&valid(i.revision))
+    if(i.revision){
+      requireOk((isText(q)?['Include','Exclude','Pending']:['Retain','Exclude']).includes(i.choice)&&Date.parse(i.saved_at)&&
+        (i.choice==='Exclude'?(isText(q)?!!i.reason:context().materials.reasons.includes(i.reason)):!i.reason))
+    }else requireOk(!i.choice&&!i.reason)
+    return r
+  }
+  function error(note){
+    let target=$('studyError')
+    if(!target){target=document.createElement('div')
+      target.id='studyError'
+      main.prepend(target)}
+    target.setAttribute('role','alert')
+    target.innerHTML='<div class="warning"><p>'+h(note)+'</p>'+btn('home','Check dashboard','plain')+'</div>'
+    target.scrollIntoView({block:'nearest'})
+  }
+  async function busy(fn,fail){
+    if(isBusy()||!active()) return
+    pause()
+    setBusy(true)
+    for(const x of main.querySelectorAll('input')) if(!x.disabled){x.disabled=true
+      x.dataset.loading='true'}
+    try{await fn()}catch(e){
+      if(fail) fail(e)
+      else error('The server could not confirm this request. Check your connection and reopen My screening before continuing.')
+    }finally{
+      setBusy(false)
+      for(const x of main.querySelectorAll('input[data-loading]')){x.disabled=false
+        delete x.dataset.loading}
+      tick()
+    }
+  }
+  function progress(q){
+    return '<div class="meter"><progress max="'+q.total+'" value="'+q.done+'"></progress><strong>'+count(q.done)+' of '+count(q.total)+' saved</strong></div>'
+  }
+  const forQ=q=>'data-queue="'+h(q.queue)+'"'
+  function card(q){
+    const locked=!!q.submitted_at
+    const start=q.next||1
+    const go=btn('open',(locked?'View records':q.done===q.total?'Review decisions':q.done?'Resume':'Start')+' '+icon('right'),locked?'plain':'primary',forQ(q)+' data-pos="'+start+'"')
+    const blocked=q.available_at&&Date.parse(q.available_at)>Date.now()?'Available from '+stamp(q.available_at)+'.':
+      locked?'Decisions stay hidden until the independent assessments and repeats are complete.':'This round is awaiting release.'
+    return '<section class="batch"><div class="batchTitle"><h2>'+h(label(q.queue))+'</h2><span class="small">'+(locked?'Locked · '+h(stamp(q.submitted_at)):q.can_read?(q.done===q.total?'Ready to check':q.done?'In progress':'Ready'):'Waiting')+'</span></div>'+
+      progress(q)+(!q.can_read?'<p class="small">'+h(blocked)+'</p>':'')+
+      '<div class="actions">'+(q.can_read?go:'')+
+      (q.can_read&&q.done===q.total&&!locked?btn('confirm','Submit decisions','plain',forQ(q)):'')+
+      (q.can_compare?btn('compare','Compare decisions','primary',forQ(q)):'')+
+      (locked&&q.can_read?btn('export','Download backup','plain',forQ(q)):'')+'</div></section>'
+  }
+  function renderBoard(note=''){
+    const {sheet}=context(), mine=board.queues.filter(q=>!isTest(q))
+    const test=board.queues.find(isTest)
+    const stage=sheet.submitted_at?'Calibration submitted':'Calibration · '+sheet.decisions.length+' of 15'
+    const intro=mine.length?'Resume at your first unfinished record. You can edit saved decisions until you submit each batch.':
+      !sheet.submitted_at?'Start with the 15 practice cases. Your study assignments will appear here when the round opens.':
+      !board.team_size?'Your calibration is complete. Recruitment is still open. You can close this page and return when the team is confirmed.':
+      'Your calibration is complete. Assigned articles will appear here when the coordinator opens screening.'
+    const team=board.progress.filter(q=>!isTest(q))
+    const lead=sheet.slot===1
+    main.innerHTML='<section class="workdesk"><div class="topline"><span class="eyebrow">Reviewer '+sheet.slot+'</span>'+btn('home','Refresh','link')+'</div>'+
+      '<h1>My screening</h1><p class="lead">'+h(intro)+'</p>'+
+      (note?'<p class="studyNote" role="status">'+h(note)+'</p>':'')+'<div id="studyError"></div>'+
+      '<div class="workspaceLinks">'+button('returnToWork',h(stage)+' '+icon('right'),sheet.submitted_at?'plain':'primary')+button('plan','Your screening plan','link')+'</div>'+
+      mine.map(card).join('')+
+      (lead?'<section class="coordinator"><div class="batchTitle"><h2>Team progress</h2><span class="small">'+
+        (board.team_size?board.team_size+' reviewers':'Recruitment open')+'</span></div>'+
+      (team.length?'<p class="small">Only completion counts are shown here.</p>'+team.map(q=>'<div class="teamLine"><strong>Reviewer '+q.slot+' · '+h(label(q.queue))+'</strong>'+progress(q)+'<span class="small">'+(q.submitted_at?'Locked':'Open')+'</span></div>').join(''):
+        '<p>No study batches have opened yet.</p>')+
+      '<p class="small library">'+count(board.loaded)+' of 8,401 library records loaded privately.</p>'+
+      (board.loaded<8401&&!board.opened?'<details><summary>Prepare the study library</summary><p class="small">Choose the original private library file. Only the fixed study version is accepted. Uploading does not release assignments. You can resume an interrupted upload with the same file.</p><label for="library">Private library file</label><input type="file" accept=".json" id="library"><div id="uploadState" role="status"></div></details>':'')+'</section>':'')+
+      (test?'<section class="testPanel"><div><h2>Check automatic saving</h2><p class="small">Two fictional examples. These decisions stay separate from your calibration and the study.</p></div>'+btn('open','Open test','plain',forQ(test)+' data-pos="'+(test.next||1)+'"')+'</section>':'')+
+      '<p class="small">Sign out on shared devices. Keep any downloaded backups private.</p></section>'
+    jump()
+  }
+  async function dashboard(note=''){
+    if(isBusy()) return
+    leave()
+    route('screening')
+    main.innerHTML='<section class="notice"><p role="status">Checking saved progress…</p></section>'
+    await busy(async()=>{
+      const d=await call('dashboard')
+      requireOk(d.slot===context().sheet.slot&&[null,3,4].includes(d.team_size)&&valid(d.loaded)&&d.loaded<=8401&&
+        Array.isArray(d.queues)&&Array.isArray(d.progress)&&(d.slot===1||!d.progress.length))
+      d.queues.forEach(q=>checkQueue(q))
+      board=d
+      renderBoard(note)
+    })
+  }
+  function renderItem(reset=true,note=''){
+    const {summary:q,item:i}=current, test=isTest(q),full=isText(q),locked=!!q.submitted_at
+    const {materials}=context()
+    const selected=choosing?'Exclude':i.choice
+    const available=full?['Include','Exclude','Pending']:['Retain','Exclude']
+    const actions=available.map((name,n)=>btn('choose',(name==='Pending'?'':icon(name==='Include'?'Retain':name))+name+'<kbd>'+(n+1)+'</kbd>',name==='Exclude'?'exclude':'retain',
+      'data-choice="'+name+'" aria-pressed="'+(selected===name)+'" '+(locked?'disabled':''))).join('')
+    const reason=full?
+      '<input type="text" id="studyReason" maxlength="300" placeholder="Reason from the full-text criteria" value="'+h(i.reason||'')+'" '+(locked?'disabled':'')+'>'+(!locked?btn('fullReason','Save exclusion','plain'):''):
+      '<select id="studyReason" '+(locked?'disabled':'')+'><option value="" disabled '+(choosing?'selected':'')+'>Select a reason</option>'+
+        materials.reasons.map(r=>'<option value="'+h(r)+'" '+(r===i.reason?'selected':'')+'>'+h(r==='E6 background'?'E6 background · Meta-analysis of underlying prevalence only':r)+'</option>').join('')+'</select>'
+    const status=failure?'Save unconfirmed':locked?'Submitted · Read only':choosing?'Choose a reason to save this exclusion.':
+      i.revision?'Saved · '+stamp(i.saved_at):'Your decision saves automatically.'
+    const hint=full?'Read the linked report in private study storage. Select Pending while awaiting the report or a decision.':'If in doubt, choose Retain. Select a reason for every exclusion.'
+    const tip=test?'Fictional test only. No study record will change.':full?'Use the full report, including any supplements. The abstract alone is insufficient.':''
+    main.innerHTML='<div class="studyView"><div class="topline">'+btn('home',icon('left')+' My screening','link')+
+      '<span class="eyebrow">'+h(label(q.queue))+'</span></div>'+progress(q)+
+      (tip?'<p class="studyNote">'+tip+'</p>':'')+(note?'<p class="studyNote" role="status">'+h(note)+'</p>':'')+
+      '<section class="paper"><article><div class="flag"><span>'+h(full&&i.record?i.record:label(q.queue))+'</span> Record '+count(i.pos)+' of '+count(q.total)+'</div>'+
+      '<h1 dir="auto">'+h(i.title)+'</h1><h2 class="eyebrow">Abstract</h2>'+
+      (i.abstract?'<p class="abstract" dir="auto">'+h(i.abstract)+'</p>':'<p class="absent">'+(full?'No abstract supplied.':'No abstract supplied. Use the title alone. Exclude only if the title gives a clear reason.')+'</p>')+
+      '</article><aside><div class="decisionBlock"><h2>Your decision</h2><p class="hint">'+hint+'</p><div class="choices">'+actions+'</div>'+
+      (selected==='Exclude'?'<label for="studyReason">Exclusion reason</label>'+reason+
+        (choosing?btn('cancel','Cancel change','link cancel'):'<p class="reasonText">'+h(i.reason)+'</p>'):'')+
+      '<div id="status" role="status">'+(!choosing&&i.revision&&!failure?icon(locked?'lock':'Retain'):'')+h(status)+'</div>'+
+      '<div id="studyError" role="alert"></div>'+
+      (i.revision&&!choosing&&!failure?btn('history','Decision history','link cancel'):'')+
+      '<div class="studyMove">'+btn('prev',icon('left')+' Previous','plain',i.pos===1?'disabled':'')+
+      btn('next',(i.pos===q.total?'Finish':'Next')+' '+icon('right'),'primary')+'</div>'+
+      '</div></aside></section><div class="jumpRow"><div><label for="jumpPos">Go to record</label><input id="jumpPos" type="number" min="1" max="'+q.total+'" value="'+i.pos+'">'+btn('jump','Go')+'</div>'+
+      (q.next&&q.next!==i.pos?btn('first','First unfinished ('+count(q.next)+')','link'):'')+
+      (q.done===q.total&&!test&&!locked?btn('confirm','Submit decisions','primary',forQ(q)):'')+'</div>'+
+      '<p class="small">Use 1 or 2 to decide and the arrow keys to navigate. Wait for Saved before leaving. Active time pauses when you leave this tab or after 90 seconds without activity.</p>'+
+      (test?'':'<p class="small credit">'+credit+'</p>')+'</div>'
+    if(reset) jump()
+    if(choosing) $('studyReason').focus()
+    if(failure){
+      $('studyError').innerHTML='<div class="warning"><p>'+h(failure.note)+'</p>'+btn('recover','Check saved version','primary')+'</div>'
+      for(const e of document.querySelectorAll('main button:not(#studyError button),main select,main input,#user button:not([data-act="rules"])')) e.disabled=true
+      $('studyError').scrollIntoView({block:'nearest'})
+    }
+  }
+  async function open(queue,pos){
+    if(!validKey(queue)||!valid(pos)||pos===0) return
+    await busy(async()=>{
+      const got=checkResult(await call('get',{queue,pos}),queue,pos)
+      current=got
+      failure=compare=null
+      choosing=false
+      clock.reset()
+      renderItem()
+    })
+  }
+  async function choose(choice,reason=null){
+    if(!current||failure||isBusy()) return
+    const {summary:q,item:i}=current
+    if(q.submitted_at) return
+    if(choice==='Exclude'&&!reason){
+      if(i.choice==='Exclude'&&!choosing) return $('studyReason')?.focus()
+      choosing=true
+      renderItem(false)
+      return
+    }
+    choosing=false
+    if(same(i,{choice,reason})) return renderItem(false)
+    pause()
+    const {queue}=q, {pos}=i
+    const args={queue,pos,revision:i.revision,choice,reason,seconds:clock.seconds()}
+    $('status').textContent='Saving…'
+    await busy(async()=>{
+      const result=checkResult(await call('save',args),queue,pos)
+      requireOk(result.item.revision===i.revision+1&&same(result.item,args)&&result.summary.version>q.version)
+      current=result
+      clock.reset()
+      renderItem(false)
+    },e=>{
+      failure={args,note:(e.code==='PT409'?'A newer decision exists. ':'The server did not confirm your change. ')+
+        'You selected '+choice+(reason?' ('+reason+')':'')+'. Check the saved version before continuing.'}
+      renderItem(false)
+    })
+  }
+  async function recover(){
+    const {queue,pos}=failure.args
+    await busy(async()=>{
+      const result=checkResult(await call('get',{queue,pos}),queue,pos)
+      const match=same(failure.args,result.item)
+      if(match) clock.reset()
+      current=result
+      failure=null
+      for(const b of document.querySelectorAll('#user button')) b.disabled=false
+      renderItem(false,match?'The server confirmed your decision.':'This is the latest saved version. Review it and choose again if necessary.')
+    },()=>{
+      $('studyError').querySelector('p').textContent='Still unable to check this record. Restore your connection and try again, or reload the site and verify your last decision.'
+    })
+  }
+  function qByName(key){
+    const q=current?.summary.queue===key?current.summary:board.queues.find(x=>x.queue===key)
+    return checkQueue(q,key)
+  }
+  async function submit(q){
+    modal.close()
+    let ok=false
+    await busy(async()=>{
+      const result=checkQueue(await call('submit',{queue:q.queue,version:q.version}),q.queue)
+      requireOk(result.submitted_at&&result.done===q.total)
+      ok=true
+    },()=>{
+      failure=null
+      current=null
+      main.innerHTML='<section class="notice"><h1>Check submission</h1><p>The server did not confirm this submission. Reload your progress and check whether the batch is locked before trying again.</p>'+btn('home','Check dashboard','primary')+'</section>'
+    })
+    if(ok) return dashboard(label(q.queue)+' submitted. Your decisions are locked.')
+  }
+  async function history(){
+    const q=current.summary, i=current.item
+    await busy(async()=>{
+      const result=await call('history',{queue:q.queue,pos:i.pos})
+      requireOk(result.rows.length>=i.revision)
+      const body=result.rows.map(r=>'<li><strong>'+h(r.choice)+'</strong>'+(r.reason?' · '+h(r.reason):'')+'<br><span class="small">'+h(stamp(r.saved_at))+'</span></li>').join('')
+      dialog('Decision history','<p>Record '+i.pos+' · '+h(label(q.queue))+'</p><ol class="versionList">'+body+'</ol>'+
+        '<p class="small">Estimated active time recorded through your last save is '+h(fmt(i.seconds||0))+'.</p>')
+    })
+  }
+  async function fetchRows(q,op){
+    const rows=[]
+    const max=op==='export'?q.version:q.total
+    while(rows.length<max){
+      const res=await call(op,{queue:q.queue,offset:rows.length})
+      requireOk(Array.isArray(res.rows)&&res.rows.length>0&&rows.length+res.rows.length<=max)
+      if(op==='export'){
+        const next=checkQueue(res.summary,q.queue)
+        requireOk(next.submitted_at===q.submitted_at&&next.version===q.version)
+      }
+      rows.push(...res.rows)
+    }
+    return rows
+  }
+  async function backup(q){
+    await busy(async()=>{
+      const rows=await fetchRows(q,'export')
+      requireOk(new Set(rows.map(r=>r.pos)).size===q.total)
+      const payload={schema:'adhd-screening-v2',criteria:context().materials.criteria,team_size:board.team_size,summary:q,rows}
+      const a=document.createElement('a')
+      a.href=URL.createObjectURL(new Blob([JSON.stringify(payload)],{type:'application/json'}))
+      a.download='screening-'+q.queue+'-reviewer-'+q.slot+'-'+new Date().toISOString().slice(0,10)+'.json'
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+    })
+  }
+  function showComparison(){
+    const {q,rows,diff,page}=compare
+    const decision=r=>r.choice!==r.peer_choice
+    const reason=r=>!decision(r)&&r.reason!==r.peer_reason
+    const subset=rows.filter(r=>decision(r)||reason(r)), n=rows.filter(decision).length
+    const selected=diff?subset:rows
+    const display=(r,name,key)=>'<div><span class="who">'+h(name)+'</span><strong>'+h(r[key+'choice'])+'</strong>'+(r[key+'reason']?'<small>'+h(r[key+'reason'])+'</small>':'')+'</div>'
+    const controls='<div class="actions">'+btn('flip',diff?'Show all records':'Show differences ('+subset.length+')','primary')+
+       btn('prior','Previous','plain',page?'':'disabled')+btn('more','Next','plain',(page+1)*25>=selected.length?'disabled':'')+
+       '<span class="small">'+(selected.length?(page*25+1)+' to '+Math.min((page+1)*25,selected.length)+' of '+selected.length:'No differences')+'</span></div>'
+    main.innerHTML='<section class="summary">'+btn('home',icon('left')+' My screening','link')+
+      '<h1>'+h(label(q.queue))+' comparisons</h1><p class="lead">'+count(n)+' different decisions and '+count(subset.length-n)+' differences in exclusion reason alone.</p>'+
+      '<p>Original decisions are locked. Record agreed outcomes separately after discussion.</p>'+controls+
+      '<div class="headrow team team3"><div>Record</div><div>You</div><div>Second assessment</div><div>Comparison</div></div>'+
+      '<ol class="entries">'+selected.slice(page*25,(page+1)*25).map(r=>'<li class="entry team team3"><div class="title"><span>'+h(r.record)+'</span>'+h(r.title)+'</div>'+
+        display(r,'You','')+display(r,'Reviewer '+r.peer_slot,'peer_')+
+        '<div class="'+(decision(r)||reason(r)?'different':'match')+'">'+(decision(r)?'Different outcome':reason(r)?'Different reason':'Match')+'</div></li>').join('')+'</ol></section>'
+    jump()
+  }
+  async function compareQueue(q){
+    await busy(async()=>{
+      const rows=await fetchRows(q,'compare')
+      requireOk(new Set(rows.map(r=>r.pos)).size===q.total)
+      compare={q,rows,diff:true,page:0}
+      showComparison()
+    })
+  }
+  async function loadLibrary(file){
+    if(board.slot!==1||!file||isBusy()||importing) return
+    importing=true
+    const ui=$('uploadState')
+    const done=board.loaded
+    await busy(async()=>{
+      ui.textContent='Checking the private library…'
+      const raw=await file.arrayBuffer()
+      const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',raw))
+      const hash=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')
+      if(hash!=='79cbd08ba6dd6b7c9315952c702aa6a5fd11aa14f8a84a66ecea6ce7a2942b17'){
+        ui.textContent='This file differs from the approved screening library. No records uploaded.'
+        return
+      }
+      const rows=JSON.parse(new TextDecoder().decode(raw))
+      requireOk(Array.isArray(rows)&&rows.length===8401)
+      for(let offset=0;offset<rows.length;offset+=100){
+        const resp=await call('import',{rows:rows.slice(offset,offset+100)})
+        requireOk(valid(resp.loaded)&&resp.loaded>=board.loaded&&resp.loaded<=8401)
+        board.loaded=resp.loaded
+        ui.textContent=count(resp.loaded)+' of 8,401 stored. Keep this tab open.'
+      }
+      requireOk(board.loaded===rows.length)
+    },()=>{
+      ui.textContent='Upload interrupted. Select the same file to retry. Identical rows are safe to repeat.'
+    })
+    importing=false
+    if($('library')) $('library').value=''
+    if(done<8401&&board.loaded===8401) await dashboard('All 8,401 records are stored privately. Screening remains closed until the coordinator opens the round.')
+  }
+  function change(e){
+    if(isBusy()||failure) return
+    if(e.target.id==='library') return loadLibrary(e.target.files[0])
+    if(!current||e.target.id!=='studyReason') return
+    if(!isText(current.summary)&&context().materials.reasons.includes(e.target.value)) return choose('Exclude',e.target.value)
+  }
+  main.addEventListener('input',e=>{
+    if(active()&&current&&isText(current.summary)&&e.target.id==='studyReason'&&!isBusy()){
+      choosing=true
+      $('status').textContent='Save the exclusion or cancel the change.'
+      if(!main.querySelector('[data-act="study:cancel"]')) $('status').insertAdjacentHTML('beforebegin',btn('cancel','Cancel change','link cancel'))
+    }
+  })
+  function key(e){
+    if(isBusy()||failure||!current||modal.open||e.repeat||e.metaKey||e.altKey||e.ctrlKey) return
+    if(e.target.id==='jumpPos'&&e.key==='Enter') return action('jump')
+    if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)) return
+    const choices=isText(current.summary)?['Include','Exclude','Pending']:['Retain','Exclude']
+    if(['1','2','3'].includes(e.key)&&choices[Number(e.key)-1]){
+      e.preventDefault()
+      return choose(choices[Number(e.key)-1])
+    }
+    if(['ArrowLeft','ArrowRight'].includes(e.key)){
+      e.preventDefault()
+      action(e.key==='ArrowLeft'?'prev':'next')
+    }
+  }
+  function action(a,el){
+    if(isBusy()) return
+    if(a==='recover'&&failure) return recover()
+    if(failure) return
+    if(a==='choose') return choose(el.dataset.choice)
+    if(a==='cancel'){
+      choosing=false
+      return renderItem(false)
+    }
+    if(a==='fullReason'){
+      const reason=$('studyReason').value.trim()
+      if(!reason){$('studyReason').focus()
+        $('status').textContent='Give a reason for exclusion.'
+        return}
+      return choose('Exclude',reason)
+    }
+    if(!canLeave()) return
+    if(a==='home') return dashboard()
+    if(a==='open') return open(el.dataset.queue,Number(el.dataset.pos))
+    if(a==='history') return history()
+    if(a==='confirm'){
+      const q=qByName(el.dataset.queue)
+      pause()
+      return dialog('Submit '+h(label(q.queue))+'?','<p>All '+count(q.total)+' decisions will be locked. You will no longer be able to edit this batch. Comparisons will remain private until the independent assessments are complete.</p><div class="actions">'+button('close','Keep reviewing','plain')+btn('lock','Submit and lock','primary',forQ(q))+'</div>')
+    }
+    if(a==='lock') return submit(qByName(el.dataset.queue))
+    if(a==='export') return backup(qByName(el.dataset.queue))
+    if(a==='compare') return compareQueue(qByName(el.dataset.queue))
+    if(compare){
+      if(a==='flip'){compare.diff=!compare.diff
+        compare.page=0}
+      if(a==='more') compare.page++
+      if(a==='prior') compare.page--
+      return showComparison()
+    }
+    if(!current) return
+    const {summary:q,item:i}=current
+    if(a==='jump'&&!$('jumpPos').reportValidity()) return
+    if(a==='next'&&i.pos===q.total) return dashboard(q.next?'Check the unfinished records before submitting.':isTest(q)?'Both test decisions are saved.':'Check the batch and submit when you are ready.')
+    const pos={first:q.next,prev:i.pos-1,next:i.pos+1,jump:Number($('jumpPos').value)}[a]
+    if(valid(pos)&&pos>0&&pos<=q.total) return open(q.queue,pos)
+  }
+  return {action,change,key,dashboard,canLeave,leave,unsaved}
+}
