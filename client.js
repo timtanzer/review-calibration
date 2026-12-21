@@ -1,7 +1,7 @@
 import {settings} from './config.js'
 
 export const provider = settings.provider === 'github' ? 'GitHub' : 'Google'
-export const ready = /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(settings.url) &&
+export let ready = /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(settings.url) &&
   /^sb_publishable_[a-zA-Z0-9_-]+$/.test(settings.key) &&
   ['google', 'github'].includes(settings.provider)
 
@@ -33,7 +33,17 @@ export async function currentUser() {
   }
   const {data, error} = await client.auth.getSession()
   if (error) throw error
-  if (!data.session) return null
+  if (!data.session) {
+    if (settings.checkProvider) {
+      const res = await fetch(settings.url + '/auth/v1/settings', {
+        headers: {apikey: settings.key}, cache:'no-store', signal:AbortSignal.timeout(8000)
+      })
+      if (!res.ok) throw Error('Sign-in temporarily unavailable.')
+      const flags = await res.json()
+      ready = flags.external?.[settings.provider] === true
+    }
+    return null
+  }
   const verified = await client.auth.getUser()
   if (verified.error || !verified.data.user) throw Error('Could not confirm this session.')
   identity = verified.data.user.id
