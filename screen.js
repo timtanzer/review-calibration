@@ -1,7 +1,7 @@
 import {guideView} from './guide.js'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
 import {exportSheet} from './export.js'
-import {checkMaterials, checkState, classify, revisions} from './ledger.js?v=2'
+import {checkMaterials, checkState, classify, revisions} from './ledger.js?v=3'
 
 const $ = id => document.getElementById(id)
 const main = $('main')
@@ -14,9 +14,9 @@ const stamp = iso => new Date(iso).toLocaleString('en-AU', {
 const pad = n => String(n).padStart(2, '0')
 const label = reason => reason === 'E6 background' ?
   'E6 background · Meta-analysis of underlying prevalence only' : reason
-const choices = ['Advance','Unclear','Exclude']
+const choices = ['Retain','Exclude']
 const icons = {
-  Advance:'M4 12l5 5L20 6', Unclear:'M8 8a4 4 0 1 1 7 3c-2 1-3 2-3 4M12 19h.01',
+  Retain:'M4 12l5 5L20 6',
   Exclude:'M6 6l12 12M18 6 6 18', left:'M20 12H4m7-7-7 7 7 7',
   right:'M4 12h16m-7-7 7 7-7 7', lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 15v2',
   book:'M12 6C8 3 5 4 2 5v14c3-1 6-2 10 1 4-3 7-2 10-1V5c-4-1-7-2-10 1v14',
@@ -27,7 +27,7 @@ const button = (act, text, cls='', extra='') =>
   '<button data-act="'+act+'" class="'+cls+'" '+extra+'>'+text+'</button>'
 let materials, sheet, at=0, waiting=false, selecting=false, failure=null, scene='home'
 let demo=false, diffOnly=false, checking=false, lastSection='start', returnScene='record'
-const trialCase={id:'T01', title:'Check automatic saving', abstract:'Choose any decision below. For Exclude, select a reason as well. Wait for Saved, then reload this page to check your choice. The sample is stored separately and never counts towards the 15 records.'}
+const trialCase={id:'T01', title:'Check automatic saving', abstract:'Try Retain or Exclude. For Exclude, select a reason as well. Wait for Saved, then reload this page to check your choice. The sample is stored separately and never counts towards the 15 records.'}
 const landing=location.hash.slice(1)
 const route=slug=>history.replaceState({},'',location.pathname+(slug?'#'+slug:''))
 const mine = id => id==='T01'?sheet.save_check:sheet.decisions.find(d=>d.case_id===id)
@@ -51,7 +51,7 @@ function welcome(message='') {
     <div class="how">
       <h2>How it works</h2>
       <ol>
-        <li><div><strong>Review independently</strong><p>Read each record and choose Advance, Unclear, or Exclude. Pick a reason for each exclusion.</p></div></li>
+        <li><div><strong>Review independently</strong><p>Choose Retain if the record may qualify or you are unsure. Choose Exclude only if you can select a clear reason.</p></div></li>
         <li><div><strong>Check your decisions</strong><p>Each completed decision saves automatically. You can change it until you submit.</p></div></li>
         <li><div><strong>Compare after submission</strong><p>Once both reviewers submit, you can see where your decisions differ and discuss them.</p></div></li>
       </ol>
@@ -147,14 +147,14 @@ function record(reset=true) {
       </article>
       <aside>
         <h2>Your decision</h2>
-        <p class="hint">Advance and Unclear both retain the record for full text.</p>
+        <p class="hint">If in doubt, choose Retain. Exclude only when the text gives a clear reason.</p>
         <div class="choices">${choices.map((x,i)=>button('choose',icon(x)+x+'<kbd>'+(i+1)+'</kbd>',x.toLowerCase(),
            'data-choice="'+x+'" aria-pressed="'+(choice===x)+'" '+(locked?'disabled':''))).join('')}</div>
         ${showReason?`<label for="reason">Exclusion reason</label>
           <select id="reason" ${locked?'disabled':''}><option value="" disabled ${selecting?'selected':''}>Select a reason</option>
           ${materials.reasons.map(r=>'<option value="'+html(r)+'" '+(!selecting&&initial?.reason===r?'selected':'')+'>'+html(label(r))+'</option>').join('')}</select>
           ${selecting?button('cancel','Cancel change','link cancel'):'<p class="reasonText">'+html(label(initial.reason))+'</p>'}`:''}
-        <div id="status" role="status">${!selecting&&initial&&!demo?icon(locked?'lock':'Advance'):''}${html(status)}</div>
+        <div id="status" role="status">${!selecting&&initial&&!demo?icon(locked?'lock':'Retain'):''}${html(status)}</div>
       </aside>
     </section>
     ${checking?'<div class="move"><span class="small">Calibration progress is unchanged.</span>'+button('guide','Back to guide','plain')+'</div>':demo?'<p class="hint">The sample and its short list of reasons are for demonstration only. The calibration records stay private.</p>':
@@ -384,7 +384,7 @@ document.addEventListener('change',e=>{
 })
 document.addEventListener('keydown',e=>{
   if(scene!=='record'||waiting||failure||modal.open||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.target.tagName==='SELECT') return
-  if(['1','2','3'].includes(e.key)){e.preventDefault();decide(choices[Number(e.key)-1])}
+  if(['1','2'].includes(e.key)){e.preventDefault();decide(choices[Number(e.key)-1])}
   if(!demo && !checking && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();act(e.key==='ArrowRight'?'next':'previous')}
 })
 window.addEventListener('beforeunload',event=>{

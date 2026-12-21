@@ -69,10 +69,9 @@ aside .hint{margin:9px 0 23px;max-width:340px}
 .choices{display:grid;gap:10px}
 .choices button{justify-content:flex-start;min-height:52px;border:1px solid #c7d5ce;font-size:16px;gap:14px;background:#fff}
 .choices button kbd{margin-left:auto;font:13px/21px var(--sans);color:var(--muted);border:1px solid var(--line);border-radius:5px;min-width:22px;background:white}
-.advance svg{color:#107258}.unclear svg{color:var(--amber)}.exclude svg{color:var(--red)}
+.retain svg{color:#107258}.exclude svg{color:var(--red)}
 .choices button[aria-pressed="true"],.choices button:hover:enabled{box-shadow:inset 0 0 0 1px currentColor;border-color:currentColor}
-.choices .advance[aria-pressed="true"]{background:#dff2e6;color:var(--green)}
-.choices .unclear[aria-pressed="true"]{background:#fff0ce;color:var(--amber)}
+.choices .retain[aria-pressed="true"]{background:#dff2e6;color:var(--green)}
 .choices .exclude[aria-pressed="true"]{background:#fae6e1;color:var(--red)}
 .choices button[aria-pressed=true]:disabled,select:disabled{opacity:1}
 label{display:block;margin:18px 0 6px;font-size:14px;font-weight:650}

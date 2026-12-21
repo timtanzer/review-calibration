@@ -1,5 +1,5 @@
 export function checkMaterials(m) {
-  if (m?.batch !== 'CAL15-55ad886adc' || m.criteria !== 'v1.1' ||
+  if (m?.batch !== 'CAL15-55ad886adc' || m.criteria !== 'v1.2' ||
       m.cases.length !== 15 || !m.cases.every((c,i) =>
       c.id === 'C' + String(i + 1).padStart(2,'0') && c.title && typeof c.abstract === 'string') ||
       m.reasons.length !== 15 || new Set(m.reasons).size !== 15 || !m.rules.length)
@@ -11,7 +11,7 @@ export function checkState(next, m, prior) {
   const verify = (rows,trial=false) => {
     if (!Array.isArray(rows) || rows.some(d =>
       (trial ? d.case_id!=='T01' : !m.cases.some(c=>c.id === d.case_id)) ||
-      !['Advance','Unclear','Exclude'].includes(d.choice) ||
+      !['Retain','Exclude'].includes(d.choice) ||
       (d.choice === 'Exclude' ? !m.reasons.includes(d.reason) : d.reason !== null) ||
       !Number.isInteger(d.revision) || d.revision < 1 || !Date.parse(d.saved_at)))
       throw Error('Invalid record')
@@ -41,7 +41,6 @@ export function revisions(sheet) {
 
 export function classify(a,b) {
   if ((a.choice === 'Exclude') !== (b.choice === 'Exclude')) return 'Different outcome'
-  if (a.choice !== b.choice) return 'Both retain'
   if (a.reason !== b.reason) return 'Different reason'
   return 'Match'
 }
