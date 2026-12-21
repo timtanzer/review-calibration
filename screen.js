@@ -1,6 +1,7 @@
+import {guideView} from './guide.js'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
 import {exportSheet} from './export.js'
-import {checkMaterials, checkState, classify, revisions} from './ledger.js'
+import {checkMaterials, checkState, classify, revisions} from './ledger.js?v=2'
 
 const $ = id => document.getElementById(id)
 const main = $('main')
@@ -25,8 +26,11 @@ const icon = name => '<svg width="19" height="19" aria-hidden="true" viewBox="0 
 const button = (act, text, cls='', extra='') =>
   '<button data-act="'+act+'" class="'+cls+'" '+extra+'>'+text+'</button>'
 let materials, sheet, at=0, waiting=false, selecting=false, failure=null, scene='home'
-let demo=false, diffOnly=false
-const mine = id => sheet.decisions.find(d=>d.case_id===id)
+let demo=false, diffOnly=false, checking=false, lastSection='start', returnScene='record'
+const trialCase={id:'T01', title:'Check automatic saving', abstract:'Choose any decision below. For Exclude, select a reason as well. Wait for Saved, then reload this page to check your choice. The sample is stored separately and never counts towards the 15 records.'}
+const landing=location.hash.slice(1)
+const route=slug=>history.replaceState({},'',location.pathname+(slug?'#'+slug:''))
+const mine = id => id==='T01'?sheet.save_check:sheet.decisions.find(d=>d.case_id===id)
 const missing = () => materials.cases.findIndex(c=>!mine(c.id))
 const safeState = data => checkState(data, materials, sheet)
 
@@ -37,7 +41,7 @@ function welcome(message='') {
     <div class="intro-copy">
       <div class="eyebrow">Title and abstract screening</div>
       <h1>Reviewer calibration</h1>
-      <p class="lead">Practise applying the screening criteria to 15 fictional records before the review begins.</p>
+      <p class="lead">Read the reviewer guide and practise applying the screening criteria to 15 fictional records before the review begins.</p>
       ${ready ? button('login','Continue with '+provider+' '+icon('right'),'primary sign') :
        button('demo','Preview a sample record '+icon('right'),'primary sign')}
       <p class="small" id="signin-info" role="status">${message ? html(message) : ready ?
@@ -75,7 +79,8 @@ function demoStart() {
 
 function header() {
   $('user').innerHTML= demo ? button('leave','Close preview','plain') :
-    button('rules',icon('book')+' Criteria','link')+
+    (materials.guide&&scene!=='guide'?button('guide',icon('book')+' Guide','link'):'')+
+    (scene==='guide'?'':button('rules','Criteria','link'))+
     button('account',icon('user')+' Reviewer '+sheet.slot,'plain')
 }
 
@@ -84,7 +89,30 @@ function jump() {
   window.scrollTo(0,0)
 }
 
+function openGuide(id='start',part='') {
+  if (!materials.guide?.sections.some(s=>s.id===id)) return
+  if (scene==='record'&&!checking || scene==='summary') returnScene=scene
+  checking=false
+  lastSection=id
+  scene='guide'
+  route('guide/'+id)
+  header()
+  const onReturn=returnScene==='summary'?'Review decisions':(sheet.decisions.length?'Return to calibration':'Start calibration')
+  guideView({root:main,guide:materials.guide,sheet,id,html,button,icon,onReturn})
+  jump()
+  if(part!==''){
+    const match=$('part'+part)
+    if(match){
+      if(match.tagName==='DETAILS') match.open=true
+      match.setAttribute('tabindex','-1')
+      match.focus({preventScroll:true})
+      match.scrollIntoView({block:'start'})
+    }
+  }
+}
+
 function banner() {
+  if(checking) return '<div class="topline"><div class="eyebrow">Test only · Outside calibration</div>'+button('guide','Return to guide','link')+'</div>'
   const done = sheet.decisions.length
   return `<div class="topline"><div class="eyebrow">${demo?'Preview only · Nothing is saved': 'Reviewer calibration'}</div>
     ${demo ? '' : button('summary',sheet.submitted_at ? 'View submission' : 'Review decisions','link')}</div>
@@ -98,7 +126,8 @@ function banner() {
 function record(reset=true) {
   scene='record'
   header()
-  const c=materials.cases[at]
+  if(!demo) route(checking?'test-save':'calibration')
+  const c=checking?trialCase:materials.cases[at]
   const initial=mine(c.id)
   const choice=selecting?'Exclude':initial?.choice
   const locked=!!sheet.submitted_at
@@ -110,9 +139,9 @@ function record(reset=true) {
   main.innerHTML=`${banner()}
     <section class="paper">
       <article lang="${c.id==='C09'?'es':'en'}">
-        <div lang="en" class="flag"><span>${html(c.id)}</span> ${demo?'Sample record':('Practice record '+(at+1)+' of '+materials.cases.length)}</div>
+        <div lang="en" class="flag"><span>${html(c.id)}</span> ${demo||checking?'Sample record':('Practice record '+(at+1)+' of '+materials.cases.length)}</div>
         <h1>${html(c.title)}</h1>
-        <h2 lang="en" class="eyebrow">Abstract</h2>
+        <h2 lang="en" class="eyebrow">${checking?'Instructions':'Abstract'}</h2>
         ${c.abstract?'<p class="abstract">'+html(c.abstract)+'</p>':
           '<p class="absent">No abstract supplied. Use the title alone. Exclude only if it gives a clear reason.</p>'}
       </article>
@@ -128,7 +157,7 @@ function record(reset=true) {
         <div id="status" role="status">${!selecting&&initial&&!demo?icon(locked?'lock':'Advance'):''}${html(status)}</div>
       </aside>
     </section>
-    ${demo?'<p class="hint">The sample and its short list of reasons are for demonstration only. The calibration records stay private.</p>':
+    ${checking?'<div class="move"><span class="small">Calibration progress is unchanged.</span>'+button('guide','Back to guide','plain')+'</div>':demo?'<p class="hint">The sample and its short list of reasons are for demonstration only. The calibration records stay private.</p>':
       `<div class="move">${button('previous',icon('left')+' Previous','plain',at===0?'disabled':'')}
       ${button('next',(ends?'Review decisions':'Next record')+' '+icon('right'),'primary')}</div>`}
     <div class="alerts" id="alert" role="alert"></div>`
@@ -149,6 +178,8 @@ function setBusy(on) {
 
 function summary(reset=true) {
   scene='summary'
+  checking=false
+  route('decisions')
   header()
   selecting=false
   const done=sheet.decisions.length
@@ -219,7 +250,7 @@ async function send(name, args={}, returnTo=scene) {
   if($('status')) $('status').textContent=name==='cal_save'?'Saving…':'Checking…'
   try {
     const next=safeState(await request(name,args))
-    if(name==='cal_save' && !next.decisions.some(d=>d.case_id===args.p_case_id &&
+    if(name==='cal_save' && !(checking?[next.save_check]:next.decisions).some(d=>d?.case_id===args.p_case_id &&
       d.revision===args.p_revision+1 && d.choice===args.p_choice && d.reason===args.p_reason))
       throw Error('Save mismatch')
     if(name==='cal_submit' && !next.submitted_at) throw Error('Submission incomplete')
@@ -249,7 +280,7 @@ async function send(name, args={}, returnTo=scene) {
 
 function decide(choice,reason=null) {
   if(waiting || failure || sheet.submitted_at) return
-  const id=materials.cases[at].id
+  const id=checking?'T01':materials.cases[at].id
   const prior=mine(id)
   if(choice==='Exclude' && !reason) {
     if(prior?.choice==='Exclude') { $('reason').focus(); return }
@@ -299,9 +330,23 @@ async function act(action,el) {
   if(failure) return
   if(action==='choose') return decide(el.dataset.choice)
   if(action==='cancel'){selecting=false;return record(false)}
-  if(selecting && ['summary','next','previous','goto','account'].includes(action)){
+  if(selecting && ['summary','next','previous','goto','account','guide'].includes(action)){
     $('status').textContent='Select a reason or cancel the change before leaving.'
     $('reason').focus()
+    return
+  }
+  if(action==='guide') return openGuide(lastSection)
+  if(action==='topic') return openGuide(el.dataset.topic,el.dataset.block)
+  if(action==='returnToWork') {
+    if(returnScene==='summary'||at<0||sheet.submitted_at) return summary()
+    return record()
+  }
+  if(action==='checkSave' && !sheet.submitted_at) {checking=true;return record()}
+  if(action==='printSection'){
+    const closed=Array.from(main.querySelectorAll('details:not([open])'))
+    closed.forEach(x=>x.open=true)
+    window.print()
+    closed.forEach(x=>x.open=false)
     return
   }
   if(action==='account') return dialog('Reviewer '+sheet.slot,
@@ -334,12 +379,13 @@ document.addEventListener('click',e=>{
   if(el && !el.disabled) act(el.dataset.act,el)
 })
 document.addEventListener('change',e=>{
+  if(e.target.id==='mobileTopic') return openGuide(e.target.value)
   if(e.target.id==='reason' && materials.reasons.includes(e.target.value)) decide('Exclude',e.target.value)
 })
 document.addEventListener('keydown',e=>{
   if(scene!=='record'||waiting||failure||modal.open||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.target.tagName==='SELECT') return
   if(['1','2','3'].includes(e.key)){e.preventDefault();decide(choices[Number(e.key)-1])}
-  if(!demo && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();act(e.key==='ArrowRight'?'next':'previous')}
+  if(!demo && !checking && ['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();act(e.key==='ArrowRight'?'next':'previous')}
 })
 window.addEventListener('beforeunload',event=>{
   if(!demo && (waiting || failure || selecting)) {event.preventDefault();event.returnValue=true}
@@ -357,6 +403,11 @@ async function boot() {
     materials=checkMaterials(await request('cal_materials'))
     sheet=safeState(await request('cal_state'))
     at=missing()
+    if(at===-1 || sheet.submitted_at) returnScene='summary'
+    if(materials.guide && landing.startsWith('guide/') && materials.guide.sections.some(s=>s.id===landing.slice(6))) return openGuide(landing.slice(6))
+    if(materials.guide && landing==='test-save' && !sheet.submitted_at){checking=true;return record()}
+    if(landing==='decisions') return summary()
+    if(materials.guide && !sheet.decisions.length && landing!=='calibration') return openGuide()
     if(at===-1 || sheet.submitted_at) summary()
     else record()
   } catch(e) {

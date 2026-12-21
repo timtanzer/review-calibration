@@ -8,9 +8,9 @@ export function checkMaterials(m) {
 }
 
 export function checkState(next, m, prior) {
-  const verify = rows => {
+  const verify = (rows,trial=false) => {
     if (!Array.isArray(rows) || rows.some(d =>
-      !m.cases.some(c=>c.id === d.case_id) ||
+      (trial ? d.case_id!=='T01' : !m.cases.some(c=>c.id === d.case_id)) ||
       !['Advance','Unclear','Exclude'].includes(d.choice) ||
       (d.choice === 'Exclude' ? !m.reasons.includes(d.reason) : d.reason !== null) ||
       !Number.isInteger(d.revision) || d.revision < 1 || !Date.parse(d.saved_at)))
@@ -24,6 +24,7 @@ export function checkState(next, m, prior) {
   }
   validSheet(next)
   verify(next.history)
+  if(next.save_check) verify([next.save_check],true)
   if (prior && prior.slot !== next.slot) throw Error('Reviewer changed')
   if (!!next.peer !== next.both_submitted) throw Error('Inconsistent submission')
   if (next.peer) {
