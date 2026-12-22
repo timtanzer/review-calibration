@@ -1,6 +1,7 @@
+import {releaseManager} from './releases.js?v=8'
 import {guideView} from './guide.js?v=6'
-import {studyWorkspace} from './study.js?v=7'
-import {reviewerManagement} from './reviewers.js?v=7'
+import {studyWorkspace} from './study.js?v=8'
+import {reviewerManagement} from './reviewers.js?v=8'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
 import {exportSheet} from './export.js?v=4'
 import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=4'
@@ -44,6 +45,16 @@ const team=reviewerManagement({main,modal,html,button,dialog,stamp,jump,request,
     at=missing()
     if(sheet.submitted_at) returnScene='summary'
   }})
+const releases=releaseManager({main,modal,html,button,dialog,stamp,jump,request,setBusy,route,
+  slot:()=>sheet?.slot,isBusy:()=>waiting})
+function manageReleases(){
+  if(sheet?.slot!==1) return
+  if(scene==='study') study.leave()
+  if(scene==='manage') team.clear()
+  scene='releases'
+  header()
+  return releases.open()
+}
 function manageTeam(){
   if(sheet?.slot!==1) return
   if(scene==='study') study.leave()
@@ -355,6 +366,7 @@ async function act(action,el) {
   }
   if(action==='out'){
     team.clear()
+    releases.clear()
     if(scene==='study') study.leave()
     if(modal.open) modal.close()
     sheet=materials=null
@@ -362,11 +374,18 @@ async function act(action,el) {
     main.textContent='Signing out…'
     return logout()
   }
+  if(scene==='releases'){
+    if(action.startsWith('phase:')) return releases.action(action.slice(6))
+    if(['study','guide','plan','manage'].includes(action)) releases.clear()
+    if(action==='manage') return manageTeam()
+  }
+  if(action==='releases'&&scene==='manage') return manageReleases()
   if(action.startsWith('team:')) return team.action(action.slice(5),el)
   if(scene==='manage' && ['study','guide','plan'].includes(action)) team.clear()
   if(scene==='study'){
     if(action.startsWith('study:')) return study.action(action.slice(6),el)
     if(!study.canLeave()) return
+    if(action==='releases') return manageReleases()
     if(action==='manage') return manageTeam()
     if(action==='account') return dialog('Reviewer '+sheet.slot,
       '<p>Your confirmed decisions are kept on the server. Download the available backups from My screening. Sign out on shared devices.</p><div class="actions">'+button('out','Sign out','primary')+'</div>')
@@ -398,7 +417,7 @@ async function act(action,el) {
     closed.forEach(x=>x.open=false)
     return
   }
-  if(action==='account'&&scene==='manage') return dialog('Reviewer 1','<p>Keep requests and assignments private. Sign out before leaving a shared device.</p><div class="actions">'+button('out','Sign out','primary')+'</div>')
+  if(action==='account'&&['manage','releases'].includes(scene)) return dialog('Reviewer 1','<p>Keep requests and assignments private. Sign out before leaving a shared device.</p><div class="actions">'+button('out','Sign out','primary')+'</div>')
   if(action==='account') return dialog('Reviewer '+sheet.slot,
     '<p>Your completed decisions are stored on the server. Sign out before leaving a shared device.</p><div class="actions">'+
     button('download',icon('save')+' Export my decisions','plain')+button('out','Sign out','primary')+'</div>')
@@ -458,6 +477,7 @@ async function boot() {
     if(at===-1 || sheet.submitted_at) returnScene='summary'
     if(materials.guide && landing.startsWith('guide/') && materials.guide.sections.some(s=>s.id===landing.slice(6))) return openGuide(landing.slice(6))
     if(materials.guide && landing==='test-save' && !sheet.submitted_at){checking=true;return record()}
+    if(landing==='releases' && sheet.slot===1) return manageReleases()
     if(landing==='reviewers' && sheet.slot===1) return manageTeam()
     if(landing==='decisions') return summary()
     if(landing==='screening'||(sheet.submitted_at && !landing)) return enterStudy()

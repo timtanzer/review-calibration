@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id)
 const count=n=>n.toLocaleString('en-AU')
 const label=q=>({test:'Check automatic saving',A:'Block A',B:'Block B',C:'Block C',repeat:'Repeat assessments',remainder:'Remaining records'})[q]||
   (q.startsWith('audit')?'Exclusion audit':'Full text')+q.replace(/^(audit|fulltext)/,'').replaceAll('-',' ')
+const reportStatuses=['Unavailable','Unresolved']
 const validKey=q=>typeof q==='string'&&/^(test|A|B|C|repeat|remainder|(?:fulltext|audit)[a-z0-9-]*)$/.test(q)
 const valid=n=>Number.isSafeInteger(n)&&n>=0
 const requireOk=value=>{if(!value) throw Error('Study response could not be confirmed')}
@@ -67,7 +68,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
     const q=checkQueue(r.summary,queue),i=r.item
     requireOk(q.can_read&&i&&i.pos===pos&&pos>=1&&pos<=q.total&&typeof i.title==='string'&&typeof i.abstract==='string'&&valid(i.revision))
     if(i.revision){
-      requireOk((isText(q)?['Include','Exclude','Pending']:['Retain','Exclude']).includes(i.choice)&&Date.parse(i.saved_at)&&
+      requireOk((isText(q)?['Include','Exclude','Pending',...reportStatuses]:['Retain','Exclude']).includes(i.choice)&&Date.parse(i.saved_at)&&
         (i.choice==='Exclude'?(isText(q)?!!i.reason:context().materials.reasons.includes(i.reason)):!i.reason))
     }else requireOk(!i.choice&&!i.reason)
     return r
@@ -98,7 +99,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
     }
   }
   function progress(q){
-    return '<div class="meter"><progress max="'+q.total+'" value="'+q.done+'"></progress><strong>'+count(q.done)+' of '+count(q.total)+' saved</strong></div>'
+    return '<div class="meter"><progress max="'+q.total+'" value="'+q.done+'"></progress><strong>'+count(q.done)+' of '+count(q.total)+(isText(q)?' completed':' saved')+'</strong></div>'
   }
   const forQ=q=>'data-queue="'+h(q.queue)+'"'
   function card(q){
@@ -127,7 +128,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
     main.innerHTML='<section class="workdesk"><div class="topline"><span class="eyebrow">Reviewer '+sheet.slot+'</span>'+btn('home','Refresh','link')+'</div>'+
       '<h1>My screening</h1><p class="lead">'+h(intro)+'</p>'+
       (note?'<p class="studyNote" role="status">'+h(note)+'</p>':'')+'<div id="studyError"></div>'+
-      '<div class="workspaceLinks">'+button('returnToWork',h(stage)+' '+icon('right'),sheet.submitted_at?'plain':'primary')+button('plan','Your screening plan','link')+(lead?button('manage','Manage reviewers','primary'):'')+'</div>'+
+      '<div class="workspaceLinks">'+button('returnToWork',h(stage)+' '+icon('right'),sheet.submitted_at?'plain':'primary')+button('plan','Your screening plan','link')+(lead?button('manage','Manage reviewers',board.opened?'plain':'primary')+button('releases','Manage releases',board.opened?'primary':'plain'):'')+'</div>'+
       mine.map(card).join('')+
       (lead?'<section class="coordinator"><div class="batchTitle"><h2>Team progress</h2><span class="small">'+
         (board.team_size?board.team_size+' reviewers':'Recruitment open')+'</span></div>'+
@@ -165,8 +166,8 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       '<select id="studyReason" '+(locked?'disabled':'')+'><option value="" disabled '+(choosing?'selected':'')+'>Select a reason</option>'+
         materials.reasons.map(r=>'<option value="'+h(r)+'" '+(r===i.reason?'selected':'')+'>'+h(r==='E6 background'?'E6 background · Meta-analysis of underlying prevalence only':r)+'</option>').join('')+'</select>'
     const status=failure?'Save unconfirmed':locked?'Submitted · Read only':choosing?'Choose a reason to save this exclusion.':
-      i.revision?'Saved · '+stamp(i.saved_at):'Your decision saves automatically.'
-    const hint=full?'Read the linked report in private study storage. Select Pending while awaiting the report or a decision.':'If in doubt, choose Retain. Select a reason for every exclusion.'
+      i.revision?(full&&i.choice==='Pending'?'Saved as Pending · ':'Saved · ')+stamp(i.saved_at):'Your decision saves automatically.'
+    const hint=full?'Read the report in private study storage. Choose Pending while checks are ongoing.':'If in doubt, choose Retain. Select a reason for every exclusion.'
     const tip=test?'Fictional test only. No study record will change.':full?'Use the full report, including any supplements. The abstract alone is insufficient.':''
     main.innerHTML='<div class="studyView"><div class="topline">'+btn('home',icon('left')+' My screening','link')+
       '<span class="eyebrow">'+h(label(q.queue))+'</span></div>'+progress(q)+
@@ -177,7 +178,10 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       '</article><aside><div class="decisionBlock"><h2>Your decision</h2><p class="hint">'+hint+'</p><div class="choices">'+actions+'</div>'+
       (selected==='Exclude'?'<label for="studyReason">Exclusion reason</label>'+reason+
         (choosing?btn('cancel','Cancel change','link cancel'):'<p class="reasonText">'+h(i.reason)+'</p>'):'')+
-      '<div id="status" role="status">'+(!choosing&&i.revision&&!failure?icon(locked?'lock':'Retain'):'')+h(status)+'</div>'+
+      (full&&!choosing?'<details class="reportOptions" '+(reportStatuses.includes(i.choice)?'open':'')+'><summary>After retrieval and verification</summary>'+
+        '<p class="small">If the report could not be obtained, use Unavailable. If eligibility remains uncertain, use Unresolved.</p>'+
+        reportStatuses.map(t=>btn('report',t,'plain','data-choice="'+t+'" aria-pressed="'+(t===i.choice)+'" '+(locked?'disabled':''))).join('')+'</details>':'')+
+      '<div id="status" role="status">'+(!choosing&&i.revision&&!failure?icon(locked?'lock':'Retain'):'')+h(full&&reportStatuses.includes(i.choice)&&!choosing&&!failure?i.choice+' · '+status:status)+'</div>'+
       '<div id="studyError" role="alert"></div>'+
       (i.revision&&!choosing&&!failure?btn('history','Decision history','link cancel'):'')+
       '<div class="studyMove">'+btn('prev',icon('left')+' Previous','plain',i.pos===1?'disabled':'')+
@@ -185,7 +189,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       '</div></aside></section><div class="jumpRow"><div><label for="jumpPos">Go to record</label><input id="jumpPos" type="number" min="1" max="'+q.total+'" value="'+i.pos+'">'+btn('jump','Go')+'</div>'+
       (q.next&&q.next!==i.pos?btn('first','First unfinished ('+count(q.next)+')','link'):'')+
       (q.done===q.total&&!test&&!locked?btn('confirm','Submit decisions','primary',forQ(q)):'')+'</div>'+
-      '<p class="small">Use 1 or 2 to decide and the arrow keys to navigate. Wait for Saved before leaving. Active time pauses when you leave this tab or after 90 seconds without activity.</p>'+
+      '<p class="small">Use '+(full?'1, 2, or 3':'1 or 2')+' to decide and the arrow keys to navigate. Wait for Saved before leaving. Active time pauses when you leave this tab or after 90 seconds without activity.</p>'+
       (test?'':'<p class="small credit">'+credit+'</p>')+'</div>'
     if(reset) jump()
     if(choosing) $('studyReason').focus()
@@ -221,6 +225,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
     pause()
     const {queue}=q, {pos}=i
     const args={queue,pos,revision:i.revision,choice,reason,seconds:clock.seconds()}
+    if(isText(q)&&reportStatuses.includes(choice)) args.attempts_confirmed=true
     $('status').textContent='Saving…'
     await busy(async()=>{
       const result=checkResult(await call('save',args),queue,pos)
@@ -391,6 +396,18 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
     if(a==='recover'&&failure) return recover()
     if(failure) return
     if(a==='choose') return choose(el.dataset.choice)
+    if(['report','verifyReport'].includes(a)&&current&&isText(current.summary)&&!current.summary.submitted_at&&!choosing){
+      const val=el.dataset.choice
+      if(!reportStatuses.includes(val)) return
+      if(a==='verifyReport'){
+        if(!modal.open) return
+        modal.close()
+        return choose(val)
+      }
+      const why=val==='Unavailable'?'The report could not be obtained after documented retrieval attempts.':'Eligibility remains uncertain after the required verification attempts.'
+      return dialog('Record '+val+'?','<p>'+why+' This completes the independent assessment without excluding the report. Use Pending if checks are ongoing.</p><div class="actions">'+
+        button('close','Go back','plain')+btn('verifyReport','Confirm '+val,'primary','data-choice="'+val+'"')+'</div>')
+    }
     if(a==='cancel'){
       choosing=false
       return renderItem(false)

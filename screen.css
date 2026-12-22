@@ -370,3 +370,35 @@ dialog .actions,dialog .small{margin-top:24px}
  .teamDialog .actions{justify-content:stretch}
  .teamDialog .actions button{flex:auto;padding-inline:10px}
 }
+
+/* Later screening releases */
+.releaseDesk .lead{max-width:670px}
+.releaseDesk .batch>p{max-width:670px;color:var(--muted);font-size:15px}
+.releaseDesk .history ul{margin:10px 0 0;padding:0;list-style:none}
+.releaseDesk .history li{padding:14px 0;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;align-items:center}
+.releaseDesk .history li>div+div{text-align:right}
+.releaseDesk .history small{margin-top:2px}
+.releaseDesk .history .small{margin-top:10px}
+.releaseDesk .stageForm{margin-top:24px}
+.stageForm label{margin:18px 0 6px}
+.stageForm>label:first-child{margin-top:0}
+.stageForm input,.stageForm textarea,.stageForm select{display:block;width:100%;min-width:0;border:1px solid #bccdc4;background:#fff;border-radius:8px;padding:11px;color:var(--ink);font:15px/1.5 var(--sans)}
+.stageForm input::file-selector-button{background:var(--soft);color:var(--green);padding:8px 12px;font-weight:600;border:0;border-radius:5px;margin-right:10px;cursor:pointer}
+.stageForm textarea{resize:vertical;font-family:ui-monospace,monospace}
+.stageForm input:focus-visible,.stageForm textarea:focus-visible,.reportOptions summary:focus-visible{outline:3px solid #407eb8;outline-offset:3px}
+.stageForm .small{margin-top:7px}
+.releasePair{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.stageForm .actions{padding-top:12px}
+.reportOptions{margin-top:14px;font-size:14px}
+.reportOptions summary{font-weight:600;color:var(--green);cursor:pointer}
+.reportOptions p{margin:8px 0}
+.reportOptions button{display:inline-flex;margin:4px 6px 0 0;padding:8px 12px;font-size:14px}
+.reportOptions button[aria-pressed=true]{opacity:1;background:#fff3df;border-color:#976b26;color:var(--amber)}
+@media(max-width:560px){
+  .releasePair{grid-template-columns:1fr;gap:0}
+  .releaseDesk .history li{display:block}
+  .releaseDesk .history li>div+div{text-align:left;margin-top:7px}
+  .releaseDesk .stageForm input{font-size:14px}
+  .workdesk .workspaceLinks{gap:8px}
+  .workdesk .workspaceLinks button{flex:1 1 42%;padding:10px 6px}
+}

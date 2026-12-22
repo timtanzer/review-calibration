@@ -100,8 +100,8 @@ export function reviewerManagement({main,modal,html:h,button,dialog,stamp,jump,r
   function controls(){
     const n=data.members.length
     const ready=teamReady(data)
-    if(data.opened) return '<h2>Screening released</h2><p>The team can now open their validation blocks in My screening. Only the validation sample is available at this stage.</p>'+
-      '<div class="actions">'+button('study','View team progress','primary')+'</div>'
+    if(data.opened) return '<h2>Screening released</h2><p>Reviewers can open their assignments in My screening. Manage releases shows when the next stages are available.</p>'+
+      '<div class="actions">'+button('study','View team progress','plain')+button('releases','Manage releases','primary')+'</div>'
     if(data.team_size) return '<h2>Team confirmed</h2><p>'+data.team_size+' reviewers · '+records(data.team_size)+' validation records. Compare calibration decisions and agree the criteria and procedures before release.</p>'+
       '<div class="actions">'+button('returnToWork','Compare calibration','plain')+btn('release','Release screening','primary',data.loaded!==8401?'disabled':'')+'</div>'+
       (data.loaded!==8401?'<p class="small">The study library has not finished loading.</p>':'')
