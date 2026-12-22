@@ -120,14 +120,14 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
     const stage=sheet.submitted_at?'Calibration submitted':'Calibration · '+sheet.decisions.length+' of 15'
     const intro=mine.length?'Resume at your first unfinished record. You can edit saved decisions until you submit each batch.':
       !sheet.submitted_at?'Start with the 15 practice cases. Your study assignments will appear here when the round opens.':
-      !board.team_size?'Your calibration is complete. Recruitment is still open. You can close this page and return when the team is confirmed.':
-      'Your calibration is complete. Assigned articles will appear here when the coordinator opens screening.'
+      !board.team_size?(sheet.slot===1?'Your calibration is complete. Open Manage reviewers to approve requests and prepare the team.':'Your calibration is complete. You can close this page and return when the team is confirmed.'):
+      (sheet.slot===1?'The team is confirmed. Compare calibration decisions before you release screening.':'Your calibration is complete. Compare the practice cases with the team before screening begins.')
     const team=board.progress.filter(q=>!isTest(q))
     const lead=sheet.slot===1
     main.innerHTML='<section class="workdesk"><div class="topline"><span class="eyebrow">Reviewer '+sheet.slot+'</span>'+btn('home','Refresh','link')+'</div>'+
       '<h1>My screening</h1><p class="lead">'+h(intro)+'</p>'+
       (note?'<p class="studyNote" role="status">'+h(note)+'</p>':'')+'<div id="studyError"></div>'+
-      '<div class="workspaceLinks">'+button('returnToWork',h(stage)+' '+icon('right'),sheet.submitted_at?'plain':'primary')+button('plan','Your screening plan','link')+'</div>'+
+      '<div class="workspaceLinks">'+button('returnToWork',h(stage)+' '+icon('right'),sheet.submitted_at?'plain':'primary')+button('plan','Your screening plan','link')+(lead?button('manage','Manage reviewers','primary'):'')+'</div>'+
       mine.map(card).join('')+
       (lead?'<section class="coordinator"><div class="batchTitle"><h2>Team progress</h2><span class="small">'+
         (board.team_size?board.team_size+' reviewers':'Recruitment open')+'</span></div>'+

@@ -313,3 +313,60 @@ dialog .actions,dialog .small{margin-top:24px}
  .testPanel .plain{width:100%}
  .workdesk .batch .actions button{width:100%}
 }
+
+/* Access requests and coordinator controls */
+.teamDesk .lead{font-size:17px}
+.teamDesk .batch{padding:22px 26px}
+.teamDesk .batch h2{font-size:24px}
+.teamDesk .batchTitle+p,.teamDesk .release p{margin-top:8px}
+.teamDesk .release .actions,.teamDesk .applications details{margin-top:16px}
+.teamDesk .release p{max-width:690px}
+.teamDesk .release p.small{margin-top:5px}
+.teamDesk .applications summary{color:var(--green);font-weight:600;cursor:pointer;padding-block:5px}
+.teamDesk .applications .actions{gap:8px;margin-top:0}
+.teamDesk .batchTitle span{font-size:13px;font-weight:600}
+.teamDesk .inviteLine{display:flex;align-items:center;gap:10px;margin:18px 0 24px}
+.teamDesk .inviteLine input{min-width:0;flex:1;padding:11px 13px;border:1px solid var(--line);border-radius:8px;font:15px/1.4 var(--sans);background:white;color:var(--deep)}
+.teamDesk .inviteLine input:focus-visible,.teamDialog input:focus-visible,.applications summary:focus-visible{outline:3px solid #407eb8;outline-offset:3px}
+.teamDesk .candidate,.teamDesk .assignments li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.16fr) minmax(160px,.9fr);gap:16px;align-items:center;border-top:1px solid var(--line);padding:15px 0}
+.teamDesk .candidate{grid-template-columns:minmax(135px,1fr) minmax(190px,1fr) auto;margin-top:12px;align-items:end}
+.teamDesk .candidate+.candidate{margin-top:0}
+.teamDesk .candidate label{margin:0 0 4px}
+.teamDesk .candidate select{padding:10px 9px;min-height:44px;font-size:15px}
+.teamDesk .assignments ul{list-style:none;padding:0;margin:14px 0 0}
+.teamDesk .assignments li:last-child,.teamDesk .candidate:last-child{padding-bottom:0}
+.teamDesk .assignments li>div:last-child{justify-self:end;text-align:right}
+.teamDesk .assignments .cancel{display:block;margin-left:auto;padding:0}
+.teamDesk small,.rosterIdentity small{display:block;color:var(--muted);font:14px/1.4 var(--sans)}
+.rosterIdentity{display:block;overflow-wrap:anywhere}
+.rosterIdentity strong{font-size:16px}
+.teamDesk .calState{color:var(--muted);font-weight:500;font-size:14px}
+.teamDesk .calState.complete{background:var(--soft);color:var(--deep);padding:5px 10px;border-radius:6px;font-weight:600}
+.apply .rosterIdentity,.teamDialog .rosterIdentity{padding:14px 16px;background:var(--soft);border-radius:9px;margin-bottom:18px}
+.apply .actions{margin:20px 0 0}
+.apply button{display:inline-flex;margin:0}
+.teamDialog p+p{margin-top:10px}
+.teamDialog .consent{display:flex;align-items:flex-start;gap:10px;background:var(--paper);padding:15px;border-radius:10px;cursor:pointer;font-size:15px}
+.teamDialog .consent input{width:19px;height:19px;accent-color:var(--green);flex-shrink:0;margin:2px 0 0}
+.teamDialog .finalList{padding:0 0 14px 21px;overflow-wrap:anywhere}
+.teamDialog .actions{justify-content:flex-end;gap:10px}
+@media(max-width:760px){
+ .teamDesk .batch{padding:19px}
+ .teamDesk .candidate{grid-template-columns:minmax(0,1fr)}
+ .teamDesk .assignments li{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+ .teamDesk .assignments .rosterIdentity{grid-column:1/-1;grid-row:2}
+ .teamDesk .assignments li>div:last-child{grid-row:1;grid-column:2}
+ .teamDesk .candidate .actions button{flex:1}
+ .teamDesk .inviteLine{flex-wrap:wrap}
+ .teamDesk .inviteLine input{width:100%;flex-basis:240px;font-size:14px}
+ .teamDesk .inviteLine button{padding-inline:10px}
+}
+@media(max-width:470px){
+ .teamDesk .inviteLine button,.teamDesk .release .actions button{width:100%}
+ .teamDesk .assignments .small,.teamDesk .rosterIdentity strong{font-size:14px}
+ .teamDesk .assignments .rosterIdentity{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+ .teamDesk .assignments .calState{font-size:13px}
+ .teamDesk .assignments .calState.complete{padding:4px 6px}
+ .teamDialog .actions{justify-content:stretch}
+ .teamDialog .actions button{flex:auto;padding-inline:10px}
+}

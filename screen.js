@@ -1,5 +1,6 @@
 import {guideView} from './guide.js?v=6'
-import {studyWorkspace} from './study.js?v=6'
+import {studyWorkspace} from './study.js?v=7'
+import {reviewerManagement} from './reviewers.js?v=7'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
 import {exportSheet} from './export.js?v=4'
 import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=4'
@@ -36,6 +37,20 @@ const missing = () => materials.cases.findIndex(c=>!mine(c.id))
 const safeState = data => checkState(data, materials, sheet)
 const study=studyWorkspace({main,modal,html,button,dialog,icon,stamp,jump,request,setBusy,route,
   context:()=>({sheet,materials}), active:()=>scene==='study', isBusy:()=>waiting})
+const team=reviewerManagement({main,modal,html,button,dialog,stamp,jump,request,setBusy,route,
+  slot:()=>sheet?.slot, isBusy:()=>waiting, sync:async()=>{
+    const fresh=safeState(await request('cal_state'))
+    sheet=fresh
+    at=missing()
+    if(sheet.submitted_at) returnScene='summary'
+  }})
+function manageTeam(){
+  if(sheet?.slot!==1) return
+  if(scene==='study') study.leave()
+  scene='manage'
+  header()
+  return team.open()
+}
 function enterStudy(){
   if(scene!=='study' && scene==='summary') returnScene='summary'
   checking=false
@@ -55,7 +70,7 @@ function welcome(message='') {
       ${ready ? button('login','Continue with '+provider+' '+icon('right'),'primary sign') :
        button('demo','Preview a sample record '+icon('right'),'primary sign')}
       <p class="small" id="signin-info" role="status">${message ? html(message) : ready ?
-        'Use your approved account. You can resume on another device.' :
+        'New reviewers can request access after signing in. Use your own GitHub account with a verified email address.' :
         'Sign-in is being set up. The preview uses one separate example and saves nothing.'}</p>
     </div>
     <div class="how">
@@ -68,12 +83,11 @@ function welcome(message='') {
     </div></section>`
 }
 
-function failedAccess(enrol=false, email='') {
+function failedAccess() {
   $('user').innerHTML=button('out','Sign out','link')
   main.innerHTML=`<section class="notice"><div class="eyebrow">Reviewer access</div>
-    <h1>${enrol ? 'Approval pending' : 'Unable to open your records'}</h1>
-    <p>${enrol ? 'Your account '+html(email)+' has signed in. Ask the study lead to confirm your reviewer access, then check again.' :
-      'Check your connection and try again. If the problem continues, sign out and sign in again.'}</p>
+    <h1>Unable to open your records</h1>
+    <p>Check your connection and try again. If the problem continues, sign out and sign in again.</p>
     ${button('reload','Check again','primary')} ${button('out','Sign out','plain')}</section>`
 }
 
@@ -340,6 +354,7 @@ async function act(action,el) {
     return
   }
   if(action==='out'){
+    team.clear()
     if(scene==='study') study.leave()
     if(modal.open) modal.close()
     sheet=materials=null
@@ -347,9 +362,12 @@ async function act(action,el) {
     main.textContent='Signing out…'
     return logout()
   }
+  if(action.startsWith('team:')) return team.action(action.slice(5),el)
+  if(scene==='manage' && ['study','guide','plan'].includes(action)) team.clear()
   if(scene==='study'){
     if(action.startsWith('study:')) return study.action(action.slice(6),el)
     if(!study.canLeave()) return
+    if(action==='manage') return manageTeam()
     if(action==='account') return dialog('Reviewer '+sheet.slot,
       '<p>Your confirmed decisions are kept on the server. Download the available backups from My screening. Sign out on shared devices.</p><div class="actions">'+button('out','Sign out','primary')+'</div>')
     if(['guide','plan','returnToWork'].includes(action)) study.leave()
@@ -380,6 +398,7 @@ async function act(action,el) {
     closed.forEach(x=>x.open=false)
     return
   }
+  if(action==='account'&&scene==='manage') return dialog('Reviewer 1','<p>Keep requests and assignments private. Sign out before leaving a shared device.</p><div class="actions">'+button('out','Sign out','primary')+'</div>')
   if(action==='account') return dialog('Reviewer '+sheet.slot,
     '<p>Your completed decisions are stored on the server. Sign out before leaving a shared device.</p><div class="actions">'+
     button('download',icon('save')+' Export my decisions','plain')+button('out','Sign out','primary')+'</div>')
@@ -439,6 +458,7 @@ async function boot() {
     if(at===-1 || sheet.submitted_at) returnScene='summary'
     if(materials.guide && landing.startsWith('guide/') && materials.guide.sections.some(s=>s.id===landing.slice(6))) return openGuide(landing.slice(6))
     if(materials.guide && landing==='test-save' && !sheet.submitted_at){checking=true;return record()}
+    if(landing==='reviewers' && sheet.slot===1) return manageTeam()
     if(landing==='decisions') return summary()
     if(landing==='screening'||(sheet.submitted_at && !landing)) return enterStudy()
     if(materials.guide && !sheet.decisions.length && landing!=='calibration') return openGuide()
@@ -446,7 +466,12 @@ async function boot() {
     else record()
   } catch(e) {
     if(!user) return welcome('Sign-in could not be confirmed. Please try again in this tab.')
-    failedAccess(e.code==='42501',user.email)
+    if(e.code==='42501'&&!sheet){
+      scene='access'
+      $('user').innerHTML=button('out','Sign out','link')
+      return team.access()
+    }
+    failedAccess()
   }
 }
 boot()
