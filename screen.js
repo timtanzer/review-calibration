@@ -1,10 +1,10 @@
-import {releaseManager} from './releases.js?v=9'
+import {releaseManager} from './releases.js?v=10'
 import {guideView} from './guide.js?v=6'
-import {studyWorkspace} from './study.js?v=9'
+import {studyWorkspace} from './study.js?v=10'
 import {reviewerManagement} from './reviewers.js?v=9'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
-import {exportSheet} from './export.js?v=4'
-import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=4'
+import {exportSheet} from './export.js?v=10'
+import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=10'
 
 const $ = id => document.getElementById(id)
 const main = $('main')
@@ -183,6 +183,7 @@ function record(reset=true) {
       </article>
       <aside>
         <h2>Your decision</h2>
+        ${!demo?'<p class="small">Criteria '+html(initial?.criteria||materials.criteria)+(initial?.criteria&&initial.criteria!==materials.criteria&&!locked?' · New decisions use '+html(materials.criteria):'')+'</p>':''}
         <p class="hint">If in doubt, choose Retain. Exclude only when the text gives a clear reason.</p>
         <div class="choices">${choices.map((x,i)=>button('choose',icon(x)+x+'<kbd>'+(i+1)+'</kbd>',x.toLowerCase(),
            'data-choice="'+x+'" aria-pressed="'+(choice===x)+'" '+(locked?'disabled':''))).join('')}</div>
@@ -231,7 +232,7 @@ function summary(reset=true) {
     const d=mine(id)
     const others=peers.map(peer=>peer.decisions.find(item=>item.case_id===id))
     const result=shared?classifyTeam(d,others):''
-    const display=x=>x?'<strong>'+html(x.choice)+'</strong>'+(x.reason?'<small>'+html(label(x.reason))+'</small>':''):'<span class="unsaved">Undecided</span>'
+    const display=x=>x?'<strong>'+html(x.choice)+'</strong>'+(x.reason?'<small>'+html(label(x.reason))+'</small>':'')+(x.criteria&&x.criteria!==materials.criteria?'<small>Criteria '+html(x.criteria)+'</small>':''):'<span class="unsaved">Undecided</span>'
     return {result,view:`<li class="entry ${columns}">
       ${button('goto','<span>'+html(id)+'</span>'+html(title),'title','data-index="'+i+'"')}
       <div><span class="who">You</span>${display(d)}</div>
@@ -248,6 +249,7 @@ function summary(reset=true) {
     (reasons===1?' difference concerned the exclusion reason alone.':' differences concerned exclusion reasons alone.')
   main.innerHTML=`<section class="summary"><div class="eyebrow">Reviewer calibration</div>
     <h1>${shared?'Compare decisions':locked?'Decisions submitted':'Review your decisions'}</h1>
+    ${sheet.decisions.some(d=>d.criteria&&d.criteria!==materials.criteria)?'<p class="small">Earlier decisions keep their original criteria version. Criteria v1.3 add E12. Read the updated eligibility criteria before screening.</p>':''}
     <p class="lead">${shared ? differenceText :
       locked ? 'Submitted on '+html(stamp(sheet.submitted_at))+'. '+pending :
       complete ? 'All 15 decisions are saved. Select a title to make changes before submitting.' :
@@ -277,7 +279,7 @@ function dialog(title,body) {
 
 function showFailure() {
   const conflict=failure.error?.code==='PT409'
-  const text=conflict?'This record or submission changed in another tab. Reload your saved decisions before continuing.':
+  const text=conflict?'The criteria or saved decisions have changed. Reopen the site and check the current version before continuing.':
     'The server did not confirm this request. Check your connection, then check the saved version before continuing.'
   if ($('status')) $('status').textContent='Save unconfirmed'
   const note=failure.args?.p_choice?' Attempted decision for '+failure.args.p_case_id+' was '+failure.args.p_choice+
@@ -296,7 +298,7 @@ async function send(name, args={}, returnTo=scene) {
   try {
     const next=safeState(await request(name,args))
     if(name==='cal_save' && !(checking?[next.save_check]:next.decisions).some(d=>d?.case_id===args.p_case_id &&
-      d.revision===args.p_revision+1 && d.choice===args.p_choice && d.reason===args.p_reason))
+      d.revision===args.p_revision+1 && (!args.p_criteria||d.criteria===args.p_criteria) && d.choice===args.p_choice && d.reason===args.p_reason))
       throw Error('Save mismatch')
     if(name==='cal_submit' && !next.submitted_at) throw Error('Submission incomplete')
     sheet=next
@@ -340,7 +342,7 @@ function decide(choice,reason=null) {
     record(false)
     return
   }
-  return send('cal_save',{p_case_id:id,p_choice:choice,p_reason:reason,p_revision:prior?.revision||0})
+  return send('cal_save',{...(materials.criteria==='v1.3'?{p_criteria:materials.criteria}:{}),p_case_id:id,p_choice:choice,p_reason:reason,p_revision:prior?.revision||0})
 }
 
 function download(format) {
@@ -430,7 +432,7 @@ async function act(action,el) {
     button('close','Keep reviewing','plain')+button('submit','Submit and lock','primary')+'</div>')
   if(action==='submit') {
     modal.close()
-    return send('cal_submit',{p_revisions:revisions(sheet)})
+    return send('cal_submit',{...(materials.criteria==='v1.3'?{p_criteria:materials.criteria}:{}),p_revisions:revisions(sheet)})
   }
   if(action==='refresh') return send('cal_state')
   if(action==='filter'){diffOnly=!diffOnly;return summary(false)}

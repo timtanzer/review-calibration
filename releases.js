@@ -1,5 +1,5 @@
 // Coordinator-only follow-up. The server independently verifies permissions, gates, and each preview.
-import {readIDs,readPool,ReleaseError,auditLog,isID} from './release-files.js?v=9'
+import {readIDs,readPool,ReleaseError,auditLog,isID} from './release-files.js?v=10'
 const $=id=>document.getElementById(id)
 const num=n=>n.toLocaleString('en-AU')
 const edition='AV11-20261223-15124-01'
@@ -114,7 +114,7 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
     const note={
       fulltext:'Use the masked referral list. Arrange access to each report separately. Each reviewer sees the study ID, title, and abstract in a separate random order.',
       remainder:'Apply the agreed validation rules to the whole sample. A failed or inconclusive result requires a second human reviewer.',
-      audit:'Use the full checked pool from the v2.1 plan ABC. Your browser checks the original key, codes, and flags. Only record IDs and the pool file checksum are sent.',
+      audit:'Use the full checked pool from the v2.3 kit for plan ABC. Your browser checks the original key, codes, and flags. Only record IDs and the pool file checksum are sent.',
       targeted:'Identify every unassigned exclusion affected by the same error. Keep this assessment separate from the random sample.',
       escalation:'Assign all '+num(state.remaining)+' unassigned joint exclusions for independent review. Preserve the original audit and any targeted checks.'
     }[k]
@@ -179,7 +179,7 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
         m.pool.every(isID)&&new Set(m.pool).size===m.pool.length&&new Set(m.draw).size===m.draw.length&&m.draw.every(id=>m.pool.includes(id)))
       if(type==='manifest'){
         name='Audit record.json'
-        body={...m,criteria:'v1.2',pool_count:m.pool.length,selected_count:m.draw.length,
+        body={...m,criteria:'v1.3',pool_count:m.pool.length,selected_count:m.draw.length,
           method:'Ascending SHA-256 of UTF-8 seed|record, ties by record ID. Take the first 300 or all if fewer.',
           display_order:'Ascending SHA-256 of UTF-8 seed|order|record, ties by record ID. Number the draw from D001.'}
       }else{body=auditLog(m.draw)

@@ -70,12 +70,12 @@ function table(bytes,names){
   })
 }
 function coded(r){
-  const body=r.match(/^E(?:[1-9]|1[01])[\s:.,-]+(.+)$/su)?.[1]
+  const body=r.match(/^E(?:[1-9]|1[012])[\s:.,-]+(.+)$/su)?.[1]
   return r===r.trim()&&!!body&&/\p{L}/u.test(body)&&!/\bE\d+\b/i.test(body)
 }
 export async function readPool(bytes,keyBytes,size){
   const plan=plans[size]
-  check(plan&&await sha(keyBytes)===plan[1],'Choose the original Remainder key.csv from the private v2.1 kit for plan ABC.')
+  check(plan&&await sha(keyBytes)===plan[1],'Choose the original Remainder key.csv from the private v2.3 kit for plan ABC.')
   // Read the historical reviewer column names from the verified private key.
   const keyFields=utf8(keyBytes).split(/\r?\n/,1)[0].split(',')
   const lead=keyFields[4].slice('main_'.length).toLowerCase()
@@ -86,7 +86,7 @@ export async function readPool(bytes,keyBytes,size){
   for(const [index,row] of table(bytes,fields).entries()){
     const base=key.get(row.record),message='Check row '+(index+2)+' of the confirmed pool. '
     check(base&&isID(row.record)&&!seen.has(row.record),message+'The ID is duplicated or outside this plan.')
-    check(row.batch===plan[0]&&row.criteria==='v1.2'&&keyFields.every(k=>base[k]===row[k]),
+    check(row.batch===plan[0]&&row.criteria==='v1.3'&&keyFields.every(k=>base[k]===row[k]),
       message+'The allocation, batch, flags, or criteria differ from the original.')
     check(sides.every(k=>row[k+'_decision']==='Exclude'&&!row[k+'_issue']&&coded(row[k+'_reason'])),
       message+'Both assessments must have a valid exclusion reason and no outstanding issues.')

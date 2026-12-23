@@ -1,8 +1,12 @@
 export function checkMaterials(m) {
-  if (m?.batch !== 'CAL15-55ad886adc' || m.criteria !== 'v1.2' ||
+  const updated = m?.criteria === 'v1.3'
+  const count = updated ? 16 : 15
+  if (m?.batch !== 'CAL15-55ad886adc' || (!updated && m.criteria !== 'v1.2') ||
+      (m.guide && m.guide.criteria !== m.criteria) ||
+      m.reasons.includes('E12 Selected population characteristics only') !== updated ||
       m.cases.length !== 15 || !m.cases.every((c,i) =>
       c.id === 'C' + String(i + 1).padStart(2,'0') && c.title && typeof c.abstract === 'string') ||
-      m.reasons.length !== 15 || new Set(m.reasons).size !== 15 || !m.rules.length)
+      m.reasons.length !== count || new Set(m.reasons).size !== count || !m.rules.length)
     throw Error('Unknown batch')
   return m
 }
@@ -11,6 +15,8 @@ export function checkState(next, m, prior) {
   const verify = (rows,trial=false) => {
     if (!Array.isArray(rows) || rows.some(d =>
       (trial ? d.case_id!=='T01' : !m.cases.some(c=>c.id === d.case_id)) ||
+      (m.criteria === 'v1.3' && !['v1.2','v1.3'].includes(d.criteria)) ||
+      (d.criteria === 'v1.2' && d.reason?.startsWith('E12 ')) ||
       !['Retain','Exclude'].includes(d.choice) ||
       (d.choice === 'Exclude' ? !m.reasons.includes(d.reason) : d.reason !== null) ||
       !Number.isInteger(d.revision) || d.revision < 1 || !Date.parse(d.saved_at)))
