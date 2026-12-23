@@ -36,6 +36,59 @@ export function checkModelTotals(d){
   return d
 }
 
+// Fixed text-matched set. Repeats are separate and never count as additional records.
+const mainTotal=13196
+export function modelBreakdown(x){
+  requireOk(x&&['main','total','retained','excluded','technical_failures'].every(k=>valid(x[k]))&&
+    x.total===mainTotal&&x.main<=x.total&&x.retained+x.excluded===x.main&&x.technical_failures<=x.retained)
+  return x
+}
+function displayPercent(n,den){
+  if(!den||!n) return '0%'
+  if(n===den) return '100%'
+  if(n/den<0.0005)return '&lt;0.1%'
+  if(n/den>=0.9995)return '&gt;99.9%'
+  return (100*n/den).toLocaleString('en-AU',{maximumFractionDigits:1})+'%'
+}
+function sector(x){
+  const point=(angle,r)=>[120+Math.sin(angle)*r,120-Math.cos(angle)*r].map(n=>n.toFixed(3))
+  const frac=x.retained/x.main,angle=2*Math.PI*frac
+  const label=(n,theta,fraction)=>{
+    if(fraction<0.115)return ''
+    const [cx,cy]=point(theta,fraction===1?0:fraction<0.25?62:45)
+    return '<text x="'+cx+'" y="'+cy+'" class="pieNumber'+(fraction<0.25?' narrow':'')+'">'+count(n)+'</text>'
+  }
+  let parts='<circle cx="120" cy="120" r="93" class="pieExcluded"/>'
+  if(!x.excluded)parts='<circle cx="120" cy="120" r="93" class="pieKept"/>'
+  else if(x.retained){
+    const [x1,y1]=point(angle,93)
+    parts+='<path class="pieKept" d="M 120 120 L 120 27 A 93 93 0 '+(frac>0.5?1:0)+' 1 '+x1+' '+y1+' Z"/>'
+  }
+  return parts+label(x.retained,angle/2,frac)+label(x.excluded,Math.PI+angle/2,1-frac)
+}
+export function modelGraph(d,chart=null){
+  checkModelTotals(d)
+  requireOk(d.main<=mainTotal)
+  if(chart)modelBreakdown(chart)
+  const split=chart?.main>0
+  const percent=displayPercent(d.main,mainTotal)
+  const lag=split&&chart.main<d.main
+  const detail=split?'Retained '+count(chart.retained)+', excluded '+count(chart.excluded)+' of '+count(chart.main)+' screened.':''
+  const metric=(c,t,v)=>'<div class="modelMetric"><span><i class="'+c+'"></i>'+t+'</span><strong>'+count(v)+'</strong><span>'+displayPercent(v,chart.main)+'</span></div>'
+  const ring='<circle cx="120" cy="120" r="109" class="modelTrack"/>'+
+    (d.main?'<circle cx="120" cy="120" r="109" pathLength="100" stroke-dasharray="'+(100*d.main/mainTotal).toFixed(5)+' 100" transform="rotate(-90 120 120)" class="modelArc"/>':'')
+  const initial='<text x="120" y="111" class="modelBig">'+percent+'</text><text x="120" y="144" class="modelSmall">screened</text>'
+  return '<div class="modelGraph"><svg aria-label="'+count(d.main)+' of '+count(mainTotal)+' screened. '+detail+'" role="img" viewBox="0 0 240 240">'+
+    '<title>'+percent+' screened. '+detail+'</title>'+ring+(split?sector(chart):initial)+'</svg>'+
+    '<div class="modelFigures"><div class="modelTitle">'+count(d.main)+' of '+count(mainTotal)+' screened</div>'+
+    '<p class="small">'+(split?percent+' complete · ':'')+count(mainTotal-d.main)+' still to screen</p>'+
+    (split?'<div class="modelLegend">'+metric('modelRetain','Retained',chart.retained)+metric('modelExclude','Excluded',chart.excluded)+'</div>'+
+      '<p class="small">The ring shows progress. The pie shows outcomes for '+(lag?'a snapshot of '+count(chart.main)+' records':'screened records')+'.</p>'+
+      (chart.technical_failures?'<p class="small">Retained includes '+count(chart.technical_failures)+' technical referrals.</p>':''):
+      '<p class="small">'+(chart?'The breakdown appears after 50 saved assessments.':'You can view the totals without revealing individual decisions.')+'</p>')+
+      '</div></div>'
+}
+
 // Estimate engaged reading time. Never count a hidden tab or the wait for a server response.
 export function readingTimer(now=()=>performance.now()){
   let total=0,last=0,until=0,running=false
@@ -141,30 +194,52 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       (locked&&q.can_read?btn('export','Download backup','plain',forQ(q)):'')+'</div></section>'
   }
   // Aggregate-only model progress. This has no access to a human decision or release.
+  let frame=0,showSplit=false,lastCounts=null
   function modelPanel(){
-    return '<section class="coordinator"><div class="batchTitle"><h2>Astra screening</h2>'+
+    frame++
+    showSplit=false
+    lastCounts=null
+    return '<section class="coordinator modelCard"><div class="batchTitle"><h2>Astra screening</h2>'+
       btn('modelStatus','Check progress','plain')+'</div>'+
-      '<p id="modelProgress" role="status" class="small">Only totals are visible. Saving model assessments does not release screening or change human decisions.</p>'+
+      '<div id="modelChart"></div>'+
+      '<div class="modelTools">'+btn('modelSplit','Show retained and excluded','link','id="modelToggle" aria-controls="modelChart" aria-expanded="false"')+'</div>'+
+      '<p id="modelProgress" role="status" class="small">Loading saved totals…</p>'+
       '<details><summary>Save private model results</summary>'+
       '<p class="small">Use the masked results file for criteria v1.5 and prompt v0.6. Article text stays out of this upload. If interrupted, choose the same file again. Existing assessments cannot be replaced.</p>'+
       '<label for="modelFile">Private results file</label> <input type="file" id="modelFile" accept=".json,application/json"></details></section>'
   }
-  async function modelProgress(file){
-    const target=$('modelProgress')
-    if(!target||current||context().sheet.slot!==1||board?.slot!==1||!active()||isBusy()) return
+  async function modelProgress(file,action='check'){
+    const target=$('modelProgress'),chart=$('modelChart'),toggle=$('modelToggle')
+    if(!target||!chart||!toggle||current||context().sheet.slot!==1||board?.slot!==1||!active()||isBusy()&&action!=='init') return
+    const n=++frame
+    const fresh=()=>n===frame&&active()&&$('modelProgress')===target&&context().sheet?.slot===1
     const rpc=async p=>checkModelTotals(await request('review_model',{p}))
     const say=(s,warning=false)=>{
+      if(!fresh())return
       target.className=warning?'warning':'small'
       target.textContent=s
       target.setAttribute('role',warning?'alert':'status')
     }
-    await busy(async()=>{
+    function draw(d,split){
+      if(!fresh())return
+      chart.innerHTML=modelGraph(d,split)
+      lastCounts=d
+      showSplit=Boolean(split)
+      toggle.textContent=showSplit?'Hide outcome totals':'Show retained and excluded'
+      toggle.setAttribute('aria-expanded',String(showSplit))
+      say(count(d.main)+' records saved. Validation '+count(d.validation)+' · Remainder '+count(d.remainder)+' · Separate repeats '+count(d.repeat)+'.'+(split&&split.main<d.main?' Outcome totals refresh in groups of at least 50.':''))
+    }
+    if(action==='split'&&showSplit){draw(lastCounts,null);return}
+    const want=action==='split'||showSplit
+    const task=async()=>{
       say('Checking private progress…')
       let d=await rpc({op:'status'})
+      if(!fresh()) return
       if(file){
         requireOk(file.size>0&&file.size<=6000000)
         const rows=checkModelImport(JSON.parse(await file.text()))
         for(let i=0;i<rows.length;i+=200){
+          if(!fresh())return
           say('Saving masked results. '+count(i)+' of '+count(rows.length)+' checked.')
           d=await rpc({op:'store',...fixedAstra,rows:rows.slice(i,i+200)})
         }
@@ -172,9 +247,25 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
         requireOk(['main','validation','remainder','repeat'].every(k=>final[k]>=d[k]))
         d=final
       }
-      say(count(d.main)+' records saved. Validation '+count(d.validation)+' · Remainder '+count(d.remainder)+' · Separate repeats '+count(d.repeat)+'. Decisions stay hidden.')
-    },()=>say(file?'Save interrupted. Check progress before retrying the same masked results file.':'Progress unavailable. Try again after signing in.',true))
-    if($('modelFile')) $('modelFile').value=''
+      if(!fresh())return
+      if(want){
+        try{
+          const pie=modelBreakdown(await request('review_model_chart',{}))
+          if(pie.main>d.main) d=await rpc({op:'status'})
+          requireOk(pie.main<=d.main)
+          return draw(d,pie)
+        }catch{
+          draw(d,null)
+          say('The outcome totals could not be checked. Try again in a moment.',true)
+          return
+        }
+      }
+      draw(d,null)
+    }
+    const fail=()=>say(file?'Save interrupted. Check progress before retrying the same masked results file.':'Progress unavailable. Try again after signing in.',true)
+    if(action==='init')await task().catch(fail)
+    else await busy(task,fail)
+    if(fresh()&&$('modelFile')) $('modelFile').value=''
   }
   function renderBoard(note=''){
     const {sheet}=context(), mine=board.queues.filter(q=>!isTest(q))
@@ -200,6 +291,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       (lead?modelPanel():'')+
       (test?'<section class="testPanel"><div><h2>Check automatic saving</h2><p class="small">Two fictional examples. These decisions stay separate from your calibration and the study.</p></div>'+btn('open','Open test','plain',forQ(test)+' data-pos="'+(test.next||1)+'"')+'</section>':'')+
       '<p class="small">Sign out on shared devices. Keep any downloaded backups private.</p></section>'
+    if(lead) void modelProgress(null,'init')
     jump()
   }
   async function dashboard(note=''){
@@ -491,6 +583,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       return choose('Exclude',reason)
     }
     if(!canLeave()) return
+    if(a==='modelSplit') return modelProgress(null,'split')
     if(a==='modelStatus') return modelProgress()
     if(a==='home') return dashboard()
     if(a==='open') return open(el.dataset.queue,Number(el.dataset.pos))
