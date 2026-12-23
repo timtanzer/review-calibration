@@ -282,9 +282,14 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
         '<p class="small">Estimated active time recorded through your last save is '+h(fmt(i.seconds||0))+'.</p>')
     })
   }
+  function comparisonCount(q){
+    if(q.compare_total===undefined) return q.total
+    requireOk(q.queue==='remainder'&&q.slot===1&&q.can_compare&&q.submitted_at&&valid(q.compare_total)&&q.compare_total>0&&q.compare_total<q.total)
+    return q.compare_total
+  }
   async function fetchRows(q,op){
     const rows=[]
-    const max=op==='export'?q.version:q.total
+    const max=op==='export'?q.version:comparisonCount(q)
     while(rows.length<max){
       const res=await call(op,{queue:q.queue,offset:rows.length})
       requireOk(Array.isArray(res.rows)&&res.rows.length>0&&rows.length+res.rows.length<=max)
@@ -292,6 +297,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
         const next=checkQueue(res.summary,q.queue)
         requireOk(next.submitted_at===q.submitted_at&&next.version===q.version)
       }
+      if(op==='compare'&&q.compare_total!==undefined) requireOk(res.summary?.compare_total===max&&res.rows.every(x=>valid(x.pos)&&x.pos>0&&x.pos<=q.total))
       rows.push(...res.rows)
     }
     return rows
@@ -320,6 +326,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
        '<span class="small">'+(selected.length?(page*25+1)+' to '+Math.min((page+1)*25,selected.length)+' of '+selected.length:'No differences')+'</span></div>'
     main.innerHTML='<section class="summary">'+btn('home',icon('left')+' My screening','link')+
       '<h1>'+h(label(q.queue))+' comparisons</h1><p class="lead">'+count(n)+' different decisions and '+count(subset.length-n)+' differences in exclusion reason alone.</p>'+
+      (q.compare_total?'<p>'+count(q.compare_total)+' records have two human assessments. Astra comparisons are analysed separately.</p>':'')+
       '<p>Original decisions are locked. Record agreed outcomes separately after discussion.</p>'+controls+
       '<div class="headrow team team3"><div>Record</div><div>You</div><div>Second assessment</div><div>Comparison</div></div>'+
       '<ol class="entries">'+selected.slice(page*25,(page+1)*25).map(r=>'<li class="entry team team3"><div class="title"><span>'+h(r.record)+'</span>'+h(r.title)+'</div>'+
@@ -330,7 +337,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
   async function compareQueue(q){
     await busy(async()=>{
       const rows=await fetchRows(q,'compare')
-      requireOk(new Set(rows.map(r=>r.pos)).size===q.total)
+      requireOk(new Set(rows.map(r=>r.pos)).size===comparisonCount(q))
       compare={q,rows,diff:true,page:0}
       showComparison()
     })

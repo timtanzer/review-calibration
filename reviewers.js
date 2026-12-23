@@ -176,7 +176,7 @@ export function reviewerManagement({main,modal,html:h,button,dialog,stamp,jump,r
       return confirm(op,{size:n,confirmed:true},'Release screening?',
         '<p>You will receive '+records(n)+' validation records. Each additional reviewer gets their assigned 1,000. You cannot take these assignments back.</p>'+
         '<p>Only blocks A, B, and C will open. The other 12,124 records stay closed. No AI screening runs automatically.</p>',
-        'Release screening','We have discussed calibration, agreed the criteria, protocol, and prompt, and checked permissions.')
+        'Release screening','We agreed the criteria, protocol, and prompt after calibration. We checked storage and reviewer access, confirmed matching text, and fixed the list of records permitted for Astra.')
     }
   }
   function outcome(p){
