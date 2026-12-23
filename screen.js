@@ -1,4 +1,4 @@
-import {releaseManager} from './releases.js?v=12'
+import {releaseManager} from './releases.js?v=13'
 import {guideView} from './guide.js?v=6'
 import {studyWorkspace} from './study.js?v=11'
 import {reviewerManagement} from './reviewers.js?v=9'

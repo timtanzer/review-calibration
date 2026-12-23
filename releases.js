@@ -11,6 +11,21 @@ const verify=ok=>{if(!ok) throw Error('Unexpected release response')}
 const need=(ok,message)=>{if(!ok) throw new ReleaseError(message)}
 const people=slots=>slots.map(n=>'Reviewer '+n).join(' and ')
 const validSlots=(slots,n)=>Array.isArray(slots)&&slots.every(i=>[1,2,3,4].includes(i)&&i<=n)&&new Set(slots).size===slots.length
+const helpers=[2,3,4]
+const splitCounts=slots=>{
+  const n=slots.length-1
+  return slots.map((_,i)=>i===0?12124:Math.floor(12124/n)+(i<=12124%n?1:0))
+}
+const validAllocation=e=>{
+  if(e.kind!=='remainder') return true
+  const {reviewers:r,counts,outcome}=e
+  if(e.count!==12124||r[0]!==1||!Object.hasOwn(outcomeText,outcome)||(outcome==='pass')!==(r.length===1)||
+    !r.every((v,i)=>!i||v>r[i-1])) return false
+  if(counts===undefined) return r.length<=2
+  return Array.isArray(counts)&&counts.length===r.length&&splitCounts(r).every((v,i)=>counts[i]===v)
+}
+const allocationText=(slots,counts)=>slots.map((s,i)=>'Reviewer '+s+' · '+num(counts[i])+' records')
+const fallback=e=>e.kind==='remainder'&&e.outcome!=='pass'
 const draftFile=id=>$(id)?.files?.[0]
 const readFile=async file=>{
   need(file&&file.size>0&&file.size<=32*1024*1024,'Choose a non-empty CSV file up to 32 MB.')
@@ -22,12 +37,12 @@ export function checkReleaseState(d){
     (d.remainder===null||Object.hasOwn(outcomeText,d.remainder))&&
     (d.audit_size===null?d.pool_size===null:valid(d.pool_size)&&d.audit_size===Math.min(300,d.pool_size))&&
     Array.isArray(d.history)&&d.history.every(e=>e&&Object.hasOwn(titles,e.kind)&&validSlots(e.reviewers,d.team_size)&&
-      valid(e.submitted)&&valid(e.count)&&Date.parse(e.at)&&hash(e.digest)))
+      valid(e.submitted)&&valid(e.count)&&Date.parse(e.at)&&hash(e.digest)&&validAllocation(e)))
   return d
 }
 export function checkPreview(p,q,s){
   const expected=q.kind==='remainder'?12124:q.kind==='escalation'?s.remaining:q.kind==='audit'?Math.min(300,q.ids.length):q.ids.length
-  verify(p?.kind===q.kind&&hash(p.digest)&&p.count===expected&&Array.isArray(p.reviewers)&&
+  verify(p?.kind===q.kind&&hash(p.digest)&&p.count===expected&&validSlots(p.reviewers,s.team_size)&&validAllocation(p)&&
     p.reviewers.join()===q.reviewers.join()&&(p.outcome??null)===(q.outcome??null)&&
     (q.kind!=='audit'||p.pool_size===q.ids.length)&&(p.source_sha256??null)===(q.source_sha256??null))
   return p
@@ -64,8 +79,9 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
     const rows=state.history.slice().reverse().map(e=>{
       const label=e.kind==='fulltext'?'Full text '+String(e.queue).split('-').pop():titles[e.kind]
       const progress=e.count===0?'Empty pool':e.submitted===e.reviewers.length?'Submitted':e.submitted+' of '+e.reviewers.length+' submitted'
+      const assignments=fallback(e)?allocationText(e.reviewers,e.counts??splitCounts(e.reviewers)).map(t=>'<small>'+h(t)+'</small>').join(''):''
       return '<li><div><strong>'+h(label)+(e.outcome?' · '+h(outcomeText[e.outcome]):'')+'</strong><small>'+h(stamp(e.at))+
-        (e.count?' · '+h(people(e.reviewers)):'')+'</small></div><div><strong>'+num(e.count)+' '+(e.count===1?'record':'records')+'</strong><small>'+progress+'</small></div></li>'
+        (e.count&&!assignments?' · '+h(people(e.reviewers)):'')+'</small>'+assignments+'</div><div><strong>'+num(e.count)+' '+(e.count===1?'record':'records')+'</strong><small>'+progress+'</small></div></li>'
     }).join('')
     return '<section class="batch history"><div class="batchTitle"><h2>Release history</h2>'+btn('log','Download history','link')+'</div>'+
       '<ul>'+rows+'</ul>'+(state.audit_size!==null?'<div class="actions">'+btn('manifest','Download audit record')+btn('csv','Download audit log')+'</div><p class="small">Keep the draw and log private. They link audit positions to original records.</p>':'')+'</section>'
@@ -88,10 +104,10 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
       card(titles.fulltext,d.independent_done?(d.fulltext_open?d.fulltext_open+(d.fulltext_open===1?' batch':' batches')+' in progress':'Available'):'Waiting',
         'Assign reports to two independent reviewers. You can add further batches as new referrals arise.',option('fulltext','Choose records'))+
       card(titles.remainder,d.remainder?(d.remainder_done?'Submitted':'Released'):ready('remainder')?'Ready':'Waiting',
-        d.remainder?'Validation result · '+outcomeText[d.remainder]+'. '+left+' records assigned to '+(dual()?'two human reviewers.':'the lead reviewer.'):waiting,
+        d.remainder?'Validation result · '+outcomeText[d.remainder]+'. '+(dual()?'Each of the '+left+' records has two independent human reviewers.':left+' records assigned to the lead reviewer.'):waiting,
         !d.remainder?option('remainder','Record outcome'):'')+
-      card(titles.audit,dual()?'Two human reviewers':d.audit_size!==null?(extra?'Released':'Empty pool'):ready('audit')?'Ready':'Waiting',
-        dual()?'The joint exclusion audit does not apply when two people independently screen the remaining records.':
+      card(titles.audit,dual()?'Not required':d.audit_size!==null?(extra?'Released':'Empty pool'):ready('audit')?'Ready':'Waiting',
+        dual()?'The joint exclusion audit does not apply when two people independently screen each record.':
         d.audit_size!==null?num(d.audit_size)+' of '+num(d.pool_size)+' verified joint exclusions selected. Keep the first draw and any further checks separate.':
         'After successful validation and submission of the remaining records, select 300 joint exclusions or the entire pool if smaller.',
         !dual()&&d.audit_size===null?option('audit','Prepare audit'):'')+
@@ -108,12 +124,19 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
       slots.map(n=>'<option value="'+n+'" '+(initial===n?'selected':'')+'>Reviewer '+n+(n===1?' (you)':'')+'</option>').join('')+'</select></div>'
   }
   const file=(id,name)=>'<label for="'+id+'">'+h(name)+'</label><input id="'+id+'" type="file" accept=".csv,text/csv">'
+  const selectedHelpers=()=>helpers.filter(n=>$('helper'+n)?.checked)
+  function fallbackForm(){
+    return '<div id="fallback" class="teamDialog" role="group" aria-labelledby="helperTitle" hidden>'+
+      '<h3 id="helperTitle">Independent second reviewers</h3><p>You screen all 12,124 records. Choose one to three reviewers to share the second assessments. Each record goes to exactly one of them.</p>'+
+      helpers.map(n=>'<label class="consent"><input id="helper'+n+'" type="checkbox" autocomplete="off"><span>Reviewer '+n+'</span></label>').join('')+
+      '<p class="small" id="split" role="status"></p></div>'
+  }
   function form(k){
     if(!ready(k)) return
     kind=k
     const note={
       fulltext:'Use the masked referral list. Arrange access to each report separately. Each reviewer sees the study ID, title, and abstract in a separate random order.',
-      remainder:'Apply the agreed validation rules to the whole sample. A failed or inconclusive result requires a second human reviewer.',
+      remainder:'Apply the agreed validation rules to the whole sample. If validation fails or is inconclusive, each record needs two independent human assessments.',
       audit:'Use the full checked pool from the current coordinator kit for plan ABC. Your browser checks the original key, codes, and flags. Only record IDs and the pool file checksum are sent.',
       targeted:'Identify every unassigned exclusion affected by the same error. Keep this assessment separate from the random sample.',
       escalation:'Assign all '+num(state.remaining)+' unassigned joint exclusions for independent review. Preserve the original audit and any targeted checks.'
@@ -126,18 +149,33 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
       Object.entries(outcomeText).map(([v,t])=>'<option value="'+v+'">'+t+'</option>').join('')+'</select>':
       k==='escalation'?'':records
     const who=k==='fulltext'?'<div class="releasePair">'+selector('first','First reviewer',true,1)+selector('second','Second reviewer',true)+'</div>':
-      k==='remainder'?'<div id="fallback" hidden>'+selector('second','Second reviewer')+'</div>':selector('first','Independent reviewer')
+      k==='remainder'?fallbackForm():selector('first','Independent reviewer')
     main.innerHTML='<section class="workdesk teamDesk releaseDesk"><div class="topline">'+btn('refresh','Back to releases','link')+'</div>'+
       '<h1>'+h(titles[k])+'</h1><p class="lead">'+h(note)+'</p><section class="batch stageForm">'+controls+who+
       '<div id="phaseMessage"></div><div class="actions">'+btn('preview','Preview release','primary')+btn('refresh','Cancel','plain')+'</div></section></section>'
-    if(k==='remainder') $('outcome').onchange=()=>{$('fallback').hidden=!['fail','inconclusive'].includes($('outcome').value)}
+    if(k==='remainder'){
+      $('outcome').onchange=()=>{
+        $('fallback').hidden=!['fail','inconclusive'].includes($('outcome').value)
+        if($('fallback').hidden) for(const n of helpers) $('helper'+n).checked=false
+        $('fallback').onchange()
+      }
+      $('fallback').onchange=()=>{
+        const slots=[1,...selectedHelpers()]
+        $('phaseMessage').replaceChildren()
+        $('phaseMessage').className=''
+        $('split').textContent=allocationText(slots,splitCounts(slots)).slice(1).join('. ')
+      }
+    }
     jump()
   }
   async function payload(){
     const first=Number($('first')?.value),second=Number($('second')?.value)
     const outcome=$('outcome')?.value
-    const reviewers=kind==='fulltext'?[first,second]:kind==='remainder'?(outcome==='pass'?[1]:[1,second]):[first]
-    if(kind==='remainder') need(Object.hasOwn(outcomeText,outcome),'Select the agreed validation outcome.')
+    const reviewers=kind==='fulltext'?[first,second]:kind==='remainder'?(outcome==='pass'?[1]:[1,...selectedHelpers()]):[first]
+    if(kind==='remainder'){
+      need(Object.hasOwn(outcomeText,outcome),'Select the agreed validation outcome.')
+      need(outcome==='pass'||reviewers.length>1,'Choose at least one independent second reviewer.')
+    }
     need(validSlots(reviewers,state.team_size),kind==='fulltext'?'Choose two different reviewers.':'Select an independent reviewer.')
     const plan={kind,reviewers,op:'preview',version:state.version}
     if(kind==='remainder') return {...plan,outcome}
@@ -162,8 +200,10 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
     }[q.kind]
     const detail=q.kind==='audit'?'<p>Verified pool · '+num(p.pool_size)+' records. '+(p.count?'The original draw and presentation order will be saved.':'No work will be assigned. The empty pool will be recorded.')+'</p>':
       q.kind==='remainder'?'<p>Validation result · '+h(outcomeText[p.outcome])+'</p>':''
-    dialog('Preview release','<div class="teamDialog"><p><strong>'+h(titles[p.kind])+'</strong></p>'+detail+
-      (p.count?'<p>'+h(people(p.reviewers))+' · '+num(p.count)+(p.count===1?' record':' records')+(p.reviewers.length>1?' each':'')+'</p>':'')+
+    const assignment=fallback(p)?'<p>Each record receives two independent assessments.</p><ul class="finalList">'+
+      allocationText(p.reviewers,p.counts??splitCounts(p.reviewers)).map(t=>'<li>'+h(t)+'</li>').join('')+'</ul>':
+      p.count?'<p>'+h(people(p.reviewers))+' · '+num(p.count)+(p.count===1?' record':' records')+(p.reviewers.length>1?' each':'')+'</p>':''
+    dialog('Preview release','<div class="teamDialog"><p><strong>'+h(titles[p.kind])+'</strong></p>'+detail+assignment+
       '<p>Confirming this release is permanent.</p><label class="consent"><input type="checkbox" id="releaseCheck"><span>'+h(acknowledgement)+'</span></label>'+
       '<div class="actions">'+button('close','Go back','plain')+btn('commit','Confirm release','primary','disabled')+'</div></div>')
     $('releaseCheck').onchange=()=>{modal.querySelector('[data-act="phase:commit"]').disabled=!$('releaseCheck').checked}
