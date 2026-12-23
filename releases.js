@@ -1,5 +1,5 @@
 // Coordinator-only follow-up. The server independently verifies permissions, gates, and each preview.
-import {readIDs,readPool,ReleaseError,auditLog,isID} from './release-files.js?v=11'
+import {readIDs,readPool,ReleaseError,auditLog,isID} from './release-files.js?v=12'
 const $=id=>document.getElementById(id)
 const num=n=>n.toLocaleString('en-AU')
 const edition='AV11-20261223-15124-01'
@@ -179,7 +179,7 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
         m.pool.every(isID)&&new Set(m.pool).size===m.pool.length&&new Set(m.draw).size===m.draw.length&&m.draw.every(id=>m.pool.includes(id)))
       if(type==='manifest'){
         name='Audit record.json'
-        body={...m,criteria:'v1.4',pool_count:m.pool.length,selected_count:m.draw.length,
+        body={...m,criteria:'v1.5',pool_count:m.pool.length,selected_count:m.draw.length,
           method:'Ascending SHA-256 of UTF-8 seed|record, ties by record ID. Take the first 300 or all if fewer.',
           display_order:'Ascending SHA-256 of UTF-8 seed|order|record, ties by record ID. Number the draw from D001.'}
       }else{body=auditLog(m.draw)

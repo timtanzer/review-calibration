@@ -1,9 +1,11 @@
 export function checkMaterials(m) {
-  const updated = ['v1.3','v1.4'].includes(m?.criteria)
-  const count = updated ? 16 : 15
+  const updated = ['v1.3','v1.4','v1.5'].includes(m?.criteria)
+  const adherence = m?.criteria === 'v1.5'
+  const count = adherence ? 17 : updated ? 16 : 15
   if (m?.batch !== 'CAL15-55ad886adc' || (!updated && m.criteria !== 'v1.2') ||
       (m.guide && m.guide.criteria !== m.criteria) ||
       m.reasons.includes('E12 Selected population characteristics only') !== updated ||
+      m.reasons.includes('E13 Medication-taking behaviour only') !== adherence ||
       m.cases.length !== 15 || !m.cases.every((c,i) =>
       c.id === 'C' + String(i + 1).padStart(2,'0') && c.title && typeof c.abstract === 'string') ||
       m.reasons.length !== count || new Set(m.reasons).size !== count || !m.rules.length)
@@ -12,10 +14,13 @@ export function checkMaterials(m) {
 }
 
 export function checkState(next, m, prior) {
+  const versions = ['v1.2','v1.3','v1.4','v1.5']
+  const validVersions = versions.slice(0,versions.indexOf(m.criteria)+1)
   const verify = (rows,trial=false) => {
     if (!Array.isArray(rows) || rows.some(d =>
       (trial ? d.case_id!=='T01' : !m.cases.some(c=>c.id === d.case_id)) ||
-      (m.criteria !== 'v1.2' && !['v1.2','v1.3',m.criteria].includes(d.criteria)) ||
+      (m.criteria !== 'v1.2' && !validVersions.includes(d.criteria)) ||
+      (d.criteria !== 'v1.5' && d.reason?.startsWith('E13 ')) ||
       (d.criteria === 'v1.2' && d.reason?.startsWith('E12 ')) ||
       !['Retain','Exclude'].includes(d.choice) ||
       (d.choice === 'Exclude' ? !m.reasons.includes(d.reason) : d.reason !== null) ||

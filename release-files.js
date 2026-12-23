@@ -70,7 +70,7 @@ function table(bytes,names){
   })
 }
 function coded(r){
-  const body=r.match(/^E(?:[1-9]|1[012])[\s:.,-]+(.+)$/su)?.[1]
+  const body=r.match(/^E(?:[1-9]|1[0123])[\s:.,-]+(.+)$/su)?.[1]
   return r===r.trim()&&!!body&&/\p{L}/u.test(body)&&!/\bE\d+\b/i.test(body)
 }
 export async function readPool(bytes,keyBytes,size){
@@ -86,7 +86,7 @@ export async function readPool(bytes,keyBytes,size){
   for(const [index,row] of table(bytes,fields).entries()){
     const base=key.get(row.record),message='Check row '+(index+2)+' of the confirmed pool. '
     check(base&&isID(row.record)&&!seen.has(row.record),message+'The ID is duplicated or outside this plan.')
-    check(row.batch===plan[0]&&row.criteria==='v1.4'&&keyFields.every(k=>base[k]===row[k]),
+    check(row.batch===plan[0]&&row.criteria==='v1.5'&&keyFields.every(k=>base[k]===row[k]),
       message+'The allocation, batch, flags, or criteria differ from the original.')
     check(sides.every(k=>row[k+'_decision']==='Exclude'&&!row[k+'_issue']&&coded(row[k+'_reason'])),
       message+'Both assessments must have a valid exclusion reason and no outstanding issues.')

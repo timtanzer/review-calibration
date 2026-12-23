@@ -1,10 +1,10 @@
-import {releaseManager} from './releases.js?v=11'
+import {releaseManager} from './releases.js?v=12'
 import {guideView} from './guide.js?v=6'
 import {studyWorkspace} from './study.js?v=11'
 import {reviewerManagement} from './reviewers.js?v=9'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
 import {exportSheet} from './export.js?v=10'
-import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=11'
+import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=12'
 
 const $ = id => document.getElementById(id)
 const main = $('main')
