@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id)
 const validID=v=>typeof v==='string'&&/^[1-9][0-9]{0,18}$/.test(v)
 const block=s=>['','','A','B','C'][s]
+const edition='AV11-20261223-15124-01'
 const seats=[2,3,4]
 const isInt=n=>Number.isSafeInteger(n)&&n>=0
 const validMember=r=>validID(r?.github_id)&&(r.login==null||typeof r.login==='string')
@@ -12,7 +13,7 @@ const position=s=>'Reviewer '+s+' · Block '+block(s)
 const bySlot=(a,b)=>a.slot-b.slot
 
 export function checkRoster(data){
-  ensure(data&&isInt(data.version)&&[null,3,4].includes(data.team_size)&&isInt(data.loaded)&&
+  ensure(data&&data.edition===edition&&isInt(data.version)&&[null,4].includes(data.team_size)&&isInt(data.loaded)&&
     typeof data.opened==='boolean'&&(!data.opened||data.team_size)&&
     Array.isArray(data.members)&&data.members.some(m=>m.slot===1)&&Array.isArray(data.requests))
   ensure(data.members.every(m=>validMember(m)&&[1,...seats].includes(m.slot)&&typeof m.enrolled==='boolean'&&
@@ -25,7 +26,7 @@ export function checkRoster(data){
 }
 export function teamReady(m){
   const n=m.members.length
-  return !m.team_size&&!m.opened&&[3,4].includes(n)&&m.members.every(r=>r.slot<=n&&r.enrolled&&r.submitted)
+  return !m.team_size&&!m.opened&&n===4&&m.members.every(r=>r.slot<=n&&r.enrolled&&r.submitted)
 }
 export function reviewerManagement({main,modal,html:h,button,dialog,stamp,jump,request,setBusy,route,slot,isBusy,sync}){
   let data,proposal,applicant
@@ -90,9 +91,9 @@ export function reviewerManagement({main,modal,html:h,button,dialog,stamp,jump,r
   }
   function slotRow(s){
     const r=member(s)
-    const status=!r?(s===4?'Optional':'Available'):r.submitted?'Submitted':r.enrolled?'In progress':'Awaiting sign-in'
+    const status=!r?'Available':r.submitted?'Submitted':r.enrolled?'In progress':'Awaiting sign-in'
     const label=s===1?'You · Reviewer 1':'Reviewer '+s
-    const assigned=s===1?(data.team_size===4||member(4)?'Blocks A, B, and C':'Blocks A and B'):'Block '+block(s)+' · 1,000'
+    const assigned=s===1?'Blocks A, B, and C · 3,000':'Block '+block(s)+' · 1,000'
     return '<li><div><strong>'+h(label)+'</strong><small>'+h(assigned)+(s<=2?' · 100 repeats':'')+'</small></div>'+
       (r?identity(r):'<span class="small">Unassigned</span>')+'<div><span class="calState'+(r?.submitted?' complete':'')+'">'+h(status)+'</span>'+
       (s!==1&&r&&!r.enrolled&&!data.team_size?btn('revoke','Undo approval','link cancel','data-slot="'+s+'"'):'')+'</div></li>'
@@ -103,10 +104,10 @@ export function reviewerManagement({main,modal,html:h,button,dialog,stamp,jump,r
     if(data.opened) return '<h2>Screening released</h2><p>Reviewers can open their assignments in My screening. Manage releases shows when the next stages are available.</p>'+
       '<div class="actions">'+button('study','View team progress','plain')+button('releases','Manage releases','primary')+'</div>'
     if(data.team_size) return '<h2>Team confirmed</h2><p>'+data.team_size+' reviewers · '+records(data.team_size)+' validation records. Compare calibration decisions and agree the criteria and procedures before release.</p>'+
-      '<div class="actions">'+button('returnToWork','Compare calibration','plain')+btn('release','Release screening','primary',data.loaded!==8401?'disabled':'')+'</div>'+
-      (data.loaded!==8401?'<p class="small">The study library has not finished loading.</p>':'')
+      '<div class="actions">'+button('returnToWork','Compare calibration','plain')+btn('release','Release screening','primary',data.loaded!==15124?'disabled':'')+'</div>'+
+      (data.loaded!==15124?'<p class="small">Return to My screening to finish loading the 15,124 records.</p>':'')
     const hint=ready?'All '+n+' reviewers have submitted. Confirm the team only when recruitment is complete.':
-      (!member(2)||!member(3)?'Fill Reviewer 2 and Reviewer 3 first. Reviewer 4 is optional. Everyone must submit their calibration before you confirm the team.':
+      (seats.some(s=>!member(s))?'Assign one reviewer to each block. All four reviewers must submit the 15 practice decisions before you can confirm the team.':
       'Wait for everyone on the team to submit all 15 practice decisions. Refresh to check progress.')
     return '<h2>Confirm the team</h2><p>'+hint+'</p><p class="small">Confirmation locks the team and reveals the calibration comparison. You release the real articles separately.</p>'+
       '<div class="actions">'+btn('confirm','Confirm team','primary',ready?'':'disabled')+btn('release','Release screening','plain','disabled')+'</div>'
@@ -127,15 +128,15 @@ export function reviewerManagement({main,modal,html:h,button,dialog,stamp,jump,r
        (data.requests.length>n?'<details><summary>Declined requests ('+(data.requests.length-n)+')</summary>'+candidates('declined')+'</details>':'')+
        '</section>':'')+
       '<section class="batch assignments"><div class="batchTitle"><h2>Reviewer assignments</h2><span class="small">'+(locked?'Team confirmed':'Recruitment open')+'</span></div>'+
-      '<p class="small">Calibration progress only. Decisions stay hidden until the team is confirmed.</p>'+
+      '<p class="small">Three reviewers each screen 1,000 different records. You screen all 3,000, then the remaining 12,124. Calibration decisions stay hidden until the team is confirmed.</p>'+
       '<ul>'+[1,2,3,4].filter(s=>!locked||s<=data.team_size).map(slotRow).join('')+'</ul></section>'+
       '<section class="batch release">'+controls()+'</section></section>'
-    if(locked) main.querySelector('.assignments>p').textContent='Each person screens the block shown. Repeat assessments open after the 14-day interval.'
+    if(locked) main.querySelector('.assignments>p').textContent='The lead screens all three blocks. Each additional reviewer screens one. Repeats open 14 days after the reviewer submits their last block.'
     jump()
     if(note) msg(note)
   }
   function confirm(op,fields,title,body,go,ack=''){
-    proposal={op,...fields,version:data.version}
+    proposal={op,...fields,version:data.version,...(['confirm','release'].includes(op)?{edition}:{})}
     dialog(title,'<div class="teamDialog">'+body+
       (ack?'<label class="consent"><input type="checkbox" id="ack"><span>'+h(ack)+'</span></label>':'')+
       '<div class="actions">'+button('close','Cancel','plain')+
@@ -171,10 +172,10 @@ export function reviewerManagement({main,modal,html:h,button,dialog,stamp,jump,r
         (extra?'<p class="warning">This will also decline '+extra+' pending '+(extra===1?'request.':'requests.')+'</p>':''),
         'Confirm team','Recruitment is complete and the assignments are correct.' )
     }
-    if(op==='release'&&data.team_size&&!data.opened&&data.loaded===8401){
+    if(op==='release'&&data.team_size&&!data.opened&&data.loaded===15124){
       return confirm(op,{size:n,confirmed:true},'Release screening?',
         '<p>You will receive '+records(n)+' validation records. Each additional reviewer gets their assigned 1,000. You cannot take these assignments back.</p>'+
-        '<p>Only the validation blocks open now. The remaining library stays closed. No AI screening runs automatically.</p>',
+        '<p>Only blocks A, B, and C will open. The other 12,124 records stay closed. No AI screening runs automatically.</p>',
         'Release screening','We have discussed calibration, agreed the criteria, protocol, and prompt, and checked permissions.')
     }
   }

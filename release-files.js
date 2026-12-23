@@ -1,11 +1,8 @@
 // Read coordinator files in memory. Only IDs and the source checksum leave the browser.
-const plans={
-  3:['ARAB1-7170871c59aa','427fd02683a035a9122e01c41eeb81c301d8fc40a93e5db1544f529095725d50'],
-  4:['ARABC1-cae4aa6b8d34','d2652afe99235ed67b350bb0bd5d499afbcc76217f8fa20f0948c42db84a5d97']
-}
+const plans={4:['AV11-20261223-15124-01-R','ce10629ecc51d3cdf99940fc8220ea829263a18b7cec43cc4cc52e8d860844be']}
 export class ReleaseError extends Error{}
 const check=(ok,note)=>{if(!ok) throw new ReleaseError(note)}
-export const isID=id=>typeof id==='string'&&/^[APS][0-9-]{4,7}$/.test(id)
+export const isID=id=>typeof id==='string'&&/^X[0-9]{5}$/.test(id)&&id>='X00001'&&id<='X15124'
 const utf8=bytes=>{
   check(bytes.byteLength<=32*1024*1024,'Select the original CSV file, up to 32 MB.')
   try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
@@ -37,7 +34,7 @@ function rows(input,maxCols){
       if(c!==','){
         if(c==='\r'&&input[i+1]==='\n') i++
         out.push(row)
-        check(out.length<=8402,'The file is larger than the study library.')
+        check(out.length<=15125,'The file is larger than the study library.')
         row=[]
       }
     }else if(!end&&c==='"'&&!field) quoted=true
@@ -59,7 +56,7 @@ export async function readIDs(bytes,pasted=false){
     if(all[0]?.[0]==='record') all.shift()
     ids=all.map(r=>r[0].trim())
   }
-  check(ids.length>0&&ids.length<=8401&&ids.every(isID),'Use study record IDs only. For CSV files, supply a single record column.')
+  check(ids.length>0&&ids.length<=15124&&ids.every(isID),'Use study record IDs only. For CSV files, supply a single record column.')
   check(new Set(ids).size===ids.length,'This list contains duplicate IDs. Check the original list and remove the duplicates.')
   return {ids,source_sha256:await sha(bytes)}
 }
@@ -78,7 +75,7 @@ function coded(r){
 }
 export async function readPool(bytes,keyBytes,size){
   const plan=plans[size]
-  check(plan&&await sha(keyBytes)===plan[1],'Choose the unchanged Remainder key.csv for plan '+(size===3?'AB':'ABC')+' in the private kit.')
+  check(plan&&await sha(keyBytes)===plan[1],'Choose the original Remainder key.csv from the private v2.1 kit for plan ABC.')
   // Read the historical reviewer column names from the verified private key.
   const keyFields=utf8(keyBytes).split(/\r?\n/,1)[0].split(',')
   const lead=keyFields[4].slice('main_'.length).toLowerCase()

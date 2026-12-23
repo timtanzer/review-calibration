@@ -1,7 +1,8 @@
 // Coordinator-only follow-up. The server independently verifies permissions, gates, and each preview.
-import {readIDs,readPool,ReleaseError,auditLog,isID} from './release-files.js?v=8'
+import {readIDs,readPool,ReleaseError,auditLog,isID} from './release-files.js?v=9'
 const $=id=>document.getElementById(id)
 const num=n=>n.toLocaleString('en-AU')
+const edition='AV11-20261223-15124-01'
 const titles={fulltext:'Full-text screening',remainder:'Remaining records',audit:'Exclusion audit',targeted:'Targeted check',escalation:'Check all remaining'}
 const outcomeText={pass:'Passed',fail:'Failed',inconclusive:'Inconclusive'}
 const valid=n=>Number.isSafeInteger(n)&&n>=0
@@ -16,7 +17,7 @@ const readFile=async file=>{
   try{return await file.arrayBuffer()}catch{throw new ReleaseError('Unable to read the file. Select the saved file again.')}
 }
 export function checkReleaseState(d){
-  verify(d&&valid(d.version)&&[null,3,4].includes(d.team_size)&&[d.opened,d.independent_done,d.remainder_done].every(v=>typeof v==='boolean')&&
+  verify(d&&d.edition===edition&&valid(d.version)&&[null,4].includes(d.team_size)&&[d.opened,d.independent_done,d.remainder_done].every(v=>typeof v==='boolean')&&
     [d.fulltext_open,d.audit_open,d.remaining].every(valid)&&(d.validation_missing===null||valid(d.validation_missing))&&
     (d.remainder===null||Object.hasOwn(outcomeText,d.remainder))&&
     (d.audit_size===null?d.pool_size===null:valid(d.pool_size)&&d.audit_size===Math.min(300,d.pool_size))&&
@@ -25,7 +26,7 @@ export function checkReleaseState(d){
   return d
 }
 export function checkPreview(p,q,s){
-  const expected=q.kind==='remainder'?(s.team_size===3?6401:5401):q.kind==='escalation'?s.remaining:q.kind==='audit'?Math.min(300,q.ids.length):q.ids.length
+  const expected=q.kind==='remainder'?12124:q.kind==='escalation'?s.remaining:q.kind==='audit'?Math.min(300,q.ids.length):q.ids.length
   verify(p?.kind===q.kind&&hash(p.digest)&&p.count===expected&&Array.isArray(p.reviewers)&&
     p.reviewers.join()===q.reviewers.join()&&(p.outcome??null)===(q.outcome??null)&&
     (q.kind!=='audit'||p.pool_size===q.ids.length)&&(p.source_sha256??null)===(q.source_sha256??null))
@@ -75,7 +76,7 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
     const start=!d.opened?'Confirm the team and release validation in Manage reviewers.':
       !d.independent_done?'Wait for all validation blocks and both repeat assessments to be submitted before releasing full texts.':
       'Check each batch before you confirm. A release permanently assigns the records to the selected reviewers.'
-    const left=d.team_size===3?'6,401':'5,401'
+    const left='12,124'
     const waiting=d.independent_done?(missing()?num(missing())+(missing()===1?' human referral still needs':' human referrals still need')+' a full-text assignment.':
       d.fulltext_open?'Wait until both reviewers submit every validation full-text batch.':
       'Record the agreed validation outcome after all referrals, model results, and safety checks have been assessed.'):
@@ -113,12 +114,12 @@ export function releaseManager({main,modal,html:h,button,dialog,stamp,jump,reque
     const note={
       fulltext:'Use the masked referral list. Arrange access to each report separately. Each reviewer sees the study ID, title, and abstract in a separate random order.',
       remainder:'Apply the agreed validation rules to the whole sample. A failed or inconclusive result requires a second human reviewer.',
-      audit:'Use the full checked pool from plan '+(state.team_size===3?'AB':'ABC')+'. Your browser checks the original key, codes, and flags. Only record IDs and the pool file checksum are sent.',
+      audit:'Use the full checked pool from the v2.1 plan ABC. Your browser checks the original key, codes, and flags. Only record IDs and the pool file checksum are sent.',
       targeted:'Identify every unassigned exclusion affected by the same error. Keep this assessment separate from the random sample.',
       escalation:'Assign all '+num(state.remaining)+' unassigned joint exclusions for independent review. Preserve the original audit and any targeted checks.'
     }[k]
-    const records=file('idFile','Record list (.csv)')+'<p class="small">Choose a CSV with one column headed record, or paste the study IDs below.</p>'+
-      '<label for="pasted">Paste record IDs</label><textarea id="pasted" spellcheck="false" autocomplete="off" rows="4" maxlength="110000" placeholder="One per line or separated by commas"></textarea>'
+    const records=file('idFile','Record list (.csv)')+'<p class="small">Choose a CSV with one column headed record, or paste the masked study IDs below (X00001 to X15124).</p>'+
+      '<label for="pasted">Paste record IDs</label><textarea id="pasted" spellcheck="false" autocomplete="off" rows="4" maxlength="150000" placeholder="One per line or separated by commas"></textarea>'
     const controls=k==='audit'?file('pool','Confirmed pool.csv')+file('keyFile','Remainder key.csv')+
       '<p class="small">Use the original key from the matching plan. Keep the original headers for an empty pool.</p>':
       k==='remainder'?'<label for="outcome">Validation outcome</label><select id="outcome"><option value="">Select outcome</option>'+

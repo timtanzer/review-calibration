@@ -9,7 +9,8 @@ const valid=n=>Number.isSafeInteger(n)&&n>=0
 const requireOk=value=>{if(!value) throw Error('Study response could not be confirmed')}
 const same=(a,b)=>a.choice===b.choice&&(a.reason||null)===(b.reason||null)
 const fmt=s=>s<60?s+' sec':Math.floor(s/60)+' min '+s%60+' sec'
-const credit='The review uses a fixed library from 17 December 2026. Records may have changed since then. PubMed data. Courtesy of the U.S. National Library of Medicine. Abstracts may be protected by copyright. Use only within this review.'
+const edition='AV11-20261223-15124-01'
+const credit='The review uses the 15,124 records in search v1.1, compiled from 17 to 23 December 2026. Records may have changed since then. PubMed data. Courtesy of the U.S. National Library of Medicine. Abstracts may be protected by copyright. Use only within this review.'
 
 // Estimate engaged reading time. Never count a hidden tab or the wait for a server response.
 export function readingTimer(now=()=>performance.now()){
@@ -126,7 +127,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
     const team=board.progress.filter(q=>!isTest(q))
     const lead=sheet.slot===1
     main.innerHTML='<section class="workdesk"><div class="topline"><span class="eyebrow">Reviewer '+sheet.slot+'</span>'+btn('home','Refresh','link')+'</div>'+
-      '<h1>My screening</h1><p class="lead">'+h(intro)+'</p>'+
+      '<h1>My screening</h1><p class="small">15,124 records · 3,000 in validation · 12,124 remaining</p><p class="lead">'+h(intro)+'</p>'+
       (note?'<p class="studyNote" role="status">'+h(note)+'</p>':'')+'<div id="studyError"></div>'+
       '<div class="workspaceLinks">'+button('returnToWork',h(stage)+' '+icon('right'),sheet.submitted_at?'plain':'primary')+button('plan','Your screening plan','link')+(lead?button('manage','Manage reviewers',board.opened?'plain':'primary')+button('releases','Manage releases',board.opened?'primary':'plain'):'')+'</div>'+
       mine.map(card).join('')+
@@ -134,8 +135,8 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
         (board.team_size?board.team_size+' reviewers':'Recruitment open')+'</span></div>'+
       (team.length?'<p class="small">Only completion counts are shown here.</p>'+team.map(q=>'<div class="teamLine"><strong>Reviewer '+q.slot+' · '+h(label(q.queue))+'</strong>'+progress(q)+'<span class="small">'+(q.submitted_at?'Locked':'Open')+'</span></div>').join(''):
         '<p>No study batches have opened yet.</p>')+
-      '<p class="small library">'+count(board.loaded)+' of 8,401 library records loaded privately.</p>'+
-      (board.loaded<8401&&!board.opened?'<details><summary>Prepare the study library</summary><p class="small">Choose the original private library file. Only the fixed study version is accepted. Uploading does not release assignments. You can resume an interrupted upload with the same file.</p><label for="library">Private library file</label><input type="file" accept=".json" id="library"><div id="uploadState" role="status"></div></details>':'')+'</section>':'')+
+      '<p class="small library">'+count(board.loaded)+' of 15,124 library records loaded privately.</p>'+
+      (board.loaded<15124&&!board.opened?'<details><summary>Prepare the study library</summary><p class="small">Choose Study library.json from the private v2.1 kit. The reviewer, audit, and model files belong to the same draw. Uploading does not release assignments. You can resume an interrupted upload with the same file.</p><label for="library">Private library file</label><input type="file" accept=".json" id="library"><div id="uploadState" role="status"></div></details>':'')+'</section>':'')+
       (test?'<section class="testPanel"><div><h2>Check automatic saving</h2><p class="small">Two fictional examples. These decisions stay separate from your calibration and the study.</p></div>'+btn('open','Open test','plain',forQ(test)+' data-pos="'+(test.next||1)+'"')+'</section>':'')+
       '<p class="small">Sign out on shared devices. Keep any downloaded backups private.</p></section>'
     jump()
@@ -147,7 +148,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
     main.innerHTML='<section class="notice"><p role="status">Checking saved progress…</p></section>'
     await busy(async()=>{
       const d=await call('dashboard')
-      requireOk(d.slot===context().sheet.slot&&[null,3,4].includes(d.team_size)&&valid(d.loaded)&&d.loaded<=8401&&
+      requireOk(d.edition===edition&&d.slot===context().sheet.slot&&[null,4].includes(d.team_size)&&valid(d.loaded)&&d.loaded<=15124&&
         Array.isArray(d.queues)&&Array.isArray(d.progress)&&(d.slot===1||!d.progress.length))
       d.queues.forEach(q=>checkQueue(q))
       board=d
@@ -344,25 +345,26 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       const raw=await file.arrayBuffer()
       const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',raw))
       const hash=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')
-      if(hash!=='79cbd08ba6dd6b7c9315952c702aa6a5fd11aa14f8a84a66ecea6ce7a2942b17'){
+      if(hash!=='0e215b480406a88d3a66f1ea0deef0927695072fa7de8d25dadaa384947666e1'){
         ui.textContent='This file differs from the approved screening library. No records uploaded.'
         return
       }
       const rows=JSON.parse(new TextDecoder().decode(raw))
-      requireOk(Array.isArray(rows)&&rows.length===8401)
-      for(let offset=0;offset<rows.length;offset+=100){
-        const resp=await call('import',{rows:rows.slice(offset,offset+100)})
-        requireOk(valid(resp.loaded)&&resp.loaded>=board.loaded&&resp.loaded<=8401)
+      requireOk(Array.isArray(rows)&&rows.length===15124)
+      // Only complete, verified batches are stored. Repeat the final incomplete boundary if necessary.
+      for(let offset=Math.floor(board.loaded/100)*100;offset<rows.length;offset+=100){
+        const resp=await call('import',{edition,rows:rows.slice(offset,offset+100)})
+        requireOk(valid(resp.loaded)&&resp.loaded>=Math.min(offset+100,rows.length)&&resp.loaded>=board.loaded&&resp.loaded<=15124)
         board.loaded=resp.loaded
-        ui.textContent=count(resp.loaded)+' of 8,401 stored. Keep this tab open.'
+        ui.textContent=count(resp.loaded)+' of 15,124 stored. Keep this tab open.'
       }
       requireOk(board.loaded===rows.length)
     },()=>{
-      ui.textContent='Upload interrupted. Select the same file to retry. Identical rows are safe to repeat.'
+      ui.textContent='Upload interrupted. Select the same file to resume. The server verifies each batch.'
     })
     importing=false
     if($('library')) $('library').value=''
-    if(done<8401&&board.loaded===8401) await dashboard('All 8,401 records are stored privately. Screening remains closed until the coordinator opens the round.')
+    if(done<15124&&board.loaded===15124) await dashboard('All 15,124 records are stored privately. Screening remains closed until the coordinator opens the round.')
   }
   function change(e){
     if(isBusy()||failure) return
