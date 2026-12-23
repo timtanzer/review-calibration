@@ -1,5 +1,5 @@
 import {releaseManager} from './releases.js?v=13'
-import {guideView} from './guide.js?v=6'
+import {guideView} from './guide.js?v=7'
 import {studyWorkspace} from './study.js?v=11'
 import {reviewerManagement} from './reviewers.js?v=9'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'

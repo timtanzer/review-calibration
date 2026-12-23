@@ -19,8 +19,12 @@ export function guideView({root,guide,sheet,id,html,button,icon,onReturn}) {
     t.headers.map(h=>'<th scope="col">'+html(h)+'</th>').join('')+'</tr></thead><tbody>'+
     t.rows.map(r=>'<tr>'+r.map((c,i)=>i?'<td>'+html(c)+'</td>':'<th scope="row">'+html(c)+'</th>').join('')+'</tr>').join('')+
     '</tbody></table></div>'
+  // Only the public registration has an external link. Escape every guide field.
+  const paragraph=p=>p==='DOI 10.17605/OSF.IO/NZGV7'?
+    '<p><a class="osf-link" href="https://doi.org/10.17605/OSF.IO/NZGV7" target="_blank" rel="noopener noreferrer">'+html(p)+'</a></p>':
+    '<p>'+html(p)+'</p>'
   const render=(b,i)=>{
-    const copy=(b.paragraphs||[]).map(p=>'<p>'+html(p)+'</p>').join('')+
+    const copy=(b.paragraphs||[]).map(paragraph).join('')+
       (b.items?'<ul>'+b.items.map(p=>'<li>'+html(p)+'</li>').join('')+'</ul>':'')+
       (b.table?table(b.table):'')+(b.source?'<pre tabindex="0">'+html(b.source)+'</pre>':'')
     return b.source?'<details id="part'+i+'"><summary>'+html(b.title)+'</summary>'+copy+'</details>':
