@@ -12,6 +12,30 @@ const fmt=s=>s<60?s+' sec':Math.floor(s/60)+' min '+s%60+' sec'
 const edition='AV11-20261223-15124-01'
 const credit='The review uses the 15,124 records in search v1.1, compiled from 17 to 23 December 2026. Records may have changed since then. PubMed data. Courtesy of the U.S. National Library of Medicine. Abstracts may be protected by copyright. Use only within this review.'
 
+const fixedAstra={edition,model:'gpt-6.3-astra',effort:'ultra',prompt_sha256:'e41cebf639201541ef58bd7da0febde0063aed03e0acdee4b1f0fbf74a5e25ba'}
+const sha256Field=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
+export function checkModelImport(doc){
+  requireOk(doc&&Object.keys(doc).length===5&&Object.entries(fixedAstra).every(([k,v])=>doc[k]===v))
+  requireOk(Array.isArray(doc.rows)&&doc.rows.length>=1&&doc.rows.length<=13407)
+  const seen=new Set()
+  for(const row of doc.rows){
+    requireOk(row&&Object.keys(row).sort().join(',')==='decision,input_sha256,output_sha256,phase,reason,record,technical_fail')
+    const id=row.record, item=id+'/'+row.phase
+    requireOk(typeof id==='string'&&/^X[0-9]{5}$/.test(id)&&Number(id.slice(1))>0&&Number(id.slice(1))<=15124&&
+      ['main','repeat'].includes(row.phase)&&!seen.has(item)&&typeof row.technical_fail==='boolean'&&
+      sha256Field(row.input_sha256)&&sha256Field(row.output_sha256)&&
+      (row.decision==='Retain'&&row.reason===''||row.decision==='Exclude'&&!row.technical_fail&&
+       typeof row.reason==='string'&&/^E([1-9]|1[0-3])$/.test(row.reason)))
+    seen.add(item)
+  }
+  return doc.rows
+}
+export function checkModelTotals(d){
+  requireOk(d&&['main','validation','remainder','repeat'].every(k=>valid(d[k]))&&d.validation+d.remainder===d.main&&
+    d.validation<=2649&&d.remainder<=10658&&d.repeat<=100&&d.repeat<=d.validation)
+  return d
+}
+
 // Estimate engaged reading time. Never count a hidden tab or the wait for a server response.
 export function readingTimer(now=()=>performance.now()){
   let total=0,last=0,until=0,running=false
@@ -116,6 +140,42 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       (q.can_compare?btn('compare','Compare decisions','primary',forQ(q)):'')+
       (locked&&q.can_read?btn('export','Download backup','plain',forQ(q)):'')+'</div></section>'
   }
+  // Aggregate-only model progress. This has no access to a human decision or release.
+  function modelPanel(){
+    return '<section class="coordinator"><div class="batchTitle"><h2>Astra screening</h2>'+
+      btn('modelStatus','Check progress','plain')+'</div>'+
+      '<p id="modelProgress" role="status" class="small">Only totals are visible. Saving model assessments does not release screening or change human decisions.</p>'+
+      '<details><summary>Save private model results</summary>'+
+      '<p class="small">Use the masked results file for criteria v1.5 and prompt v0.6. Article text stays out of this upload. If interrupted, choose the same file again. Existing assessments cannot be replaced.</p>'+
+      '<label for="modelFile">Private results file</label> <input type="file" id="modelFile" accept=".json,application/json"></details></section>'
+  }
+  async function modelProgress(file){
+    const target=$('modelProgress')
+    if(!target||current||context().sheet.slot!==1||board?.slot!==1||!active()||isBusy()) return
+    const rpc=async p=>checkModelTotals(await request('review_model',{p}))
+    const say=(s,warning=false)=>{
+      target.className=warning?'warning':'small'
+      target.textContent=s
+      target.setAttribute('role',warning?'alert':'status')
+    }
+    await busy(async()=>{
+      say('Checking private progress…')
+      let d=await rpc({op:'status'})
+      if(file){
+        requireOk(file.size>0&&file.size<=6000000)
+        const rows=checkModelImport(JSON.parse(await file.text()))
+        for(let i=0;i<rows.length;i+=200){
+          say('Saving masked results. '+count(i)+' of '+count(rows.length)+' checked.')
+          d=await rpc({op:'store',...fixedAstra,rows:rows.slice(i,i+200)})
+        }
+        const final=await rpc({op:'status'})
+        requireOk(['main','validation','remainder','repeat'].every(k=>final[k]>=d[k]))
+        d=final
+      }
+      say(count(d.main)+' records saved. Validation '+count(d.validation)+' · Remainder '+count(d.remainder)+' · Separate repeats '+count(d.repeat)+'. Decisions stay hidden.')
+    },()=>say(file?'Save interrupted. Check progress before retrying the same masked results file.':'Progress unavailable. Try again after signing in.',true))
+    if($('modelFile')) $('modelFile').value=''
+  }
   function renderBoard(note=''){
     const {sheet}=context(), mine=board.queues.filter(q=>!isTest(q))
     const test=board.queues.find(isTest)
@@ -137,6 +197,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
         '<p>No study batches have opened yet.</p>')+
       '<p class="small library">'+count(board.loaded)+' of 15,124 library records loaded privately.</p>'+
       (board.loaded<15124&&!board.opened?'<details><summary>Prepare the study library</summary><p class="small">Choose Study library.json from the current private coordinator kit. The reviewer, audit, and model files belong to the same draw. Uploading does not release assignments. You can resume an interrupted upload with the same file.</p><label for="library">Private library file</label><input type="file" accept=".json" id="library"><div id="uploadState" role="status"></div></details>':'')+'</section>':'')+
+      (lead?modelPanel():'')+
       (test?'<section class="testPanel"><div><h2>Check automatic saving</h2><p class="small">Two fictional examples. These decisions stay separate from your calibration and the study.</p></div>'+btn('open','Open test','plain',forQ(test)+' data-pos="'+(test.next||1)+'"')+'</section>':'')+
       '<p class="small">Sign out on shared devices. Keep any downloaded backups private.</p></section>'
     jump()
@@ -375,6 +436,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
   }
   function change(e){
     if(isBusy()||failure) return
+    if(e.target.id==='modelFile'&&e.target.files?.[0]) return modelProgress(e.target.files[0])
     if(e.target.id==='library') return loadLibrary(e.target.files[0])
     if(!current||e.target.id!=='studyReason') return
     if(!isText(current.summary)&&context().materials.reasons.includes(e.target.value)) return choose('Exclude',e.target.value)
@@ -429,6 +491,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       return choose('Exclude',reason)
     }
     if(!canLeave()) return
+    if(a==='modelStatus') return modelProgress()
     if(a==='home') return dashboard()
     if(a==='open') return open(el.dataset.queue,Number(el.dataset.pos))
     if(a==='history') return history()
