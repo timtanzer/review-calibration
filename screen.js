@@ -1,10 +1,10 @@
-import {releaseManager} from './releases.js?v=10'
+import {releaseManager} from './releases.js?v=11'
 import {guideView} from './guide.js?v=6'
-import {studyWorkspace} from './study.js?v=10'
+import {studyWorkspace} from './study.js?v=11'
 import {reviewerManagement} from './reviewers.js?v=9'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
 import {exportSheet} from './export.js?v=10'
-import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=10'
+import {checkMaterials, checkState, classifyTeam, revisions} from './ledger.js?v=11'
 
 const $ = id => document.getElementById(id)
 const main = $('main')
@@ -249,7 +249,7 @@ function summary(reset=true) {
     (reasons===1?' difference concerned the exclusion reason alone.':' differences concerned exclusion reasons alone.')
   main.innerHTML=`<section class="summary"><div class="eyebrow">Reviewer calibration</div>
     <h1>${shared?'Compare decisions':locked?'Decisions submitted':'Review your decisions'}</h1>
-    ${sheet.decisions.some(d=>d.criteria&&d.criteria!==materials.criteria)?'<p class="small">Earlier decisions keep their original criteria version. Criteria v1.3 add E12. Read the updated eligibility criteria before screening.</p>':''}
+    ${sheet.decisions.some(d=>d.criteria&&d.criteria!==materials.criteria)?'<p class="small">Earlier decisions keep their original criteria version. Read the current eligibility criteria ('+html(materials.criteria)+') before screening.</p>':''}
     <p class="lead">${shared ? differenceText :
       locked ? 'Submitted on '+html(stamp(sheet.submitted_at))+'. '+pending :
       complete ? 'All 15 decisions are saved. Select a title to make changes before submitting.' :
@@ -342,7 +342,7 @@ function decide(choice,reason=null) {
     record(false)
     return
   }
-  return send('cal_save',{...(materials.criteria==='v1.3'?{p_criteria:materials.criteria}:{}),p_case_id:id,p_choice:choice,p_reason:reason,p_revision:prior?.revision||0})
+  return send('cal_save',{...(materials.criteria!=='v1.2'?{p_criteria:materials.criteria}:{}),p_case_id:id,p_choice:choice,p_reason:reason,p_revision:prior?.revision||0})
 }
 
 function download(format) {
@@ -432,7 +432,7 @@ async function act(action,el) {
     button('close','Keep reviewing','plain')+button('submit','Submit and lock','primary')+'</div>')
   if(action==='submit') {
     modal.close()
-    return send('cal_submit',{...(materials.criteria==='v1.3'?{p_criteria:materials.criteria}:{}),p_revisions:revisions(sheet)})
+    return send('cal_submit',{...(materials.criteria!=='v1.2'?{p_criteria:materials.criteria}:{}),p_revisions:revisions(sheet)})
   }
   if(action==='refresh') return send('cal_state')
   if(action==='filter'){diffOnly=!diffOnly;return summary(false)}

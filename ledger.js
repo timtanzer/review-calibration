@@ -1,5 +1,5 @@
 export function checkMaterials(m) {
-  const updated = m?.criteria === 'v1.3'
+  const updated = ['v1.3','v1.4'].includes(m?.criteria)
   const count = updated ? 16 : 15
   if (m?.batch !== 'CAL15-55ad886adc' || (!updated && m.criteria !== 'v1.2') ||
       (m.guide && m.guide.criteria !== m.criteria) ||
@@ -15,7 +15,7 @@ export function checkState(next, m, prior) {
   const verify = (rows,trial=false) => {
     if (!Array.isArray(rows) || rows.some(d =>
       (trial ? d.case_id!=='T01' : !m.cases.some(c=>c.id === d.case_id)) ||
-      (m.criteria === 'v1.3' && !['v1.2','v1.3'].includes(d.criteria)) ||
+      (m.criteria !== 'v1.2' && !['v1.2','v1.3',m.criteria].includes(d.criteria)) ||
       (d.criteria === 'v1.2' && d.reason?.startsWith('E12 ')) ||
       !['Retain','Exclude'].includes(d.choice) ||
       (d.choice === 'Exclude' ? !m.reasons.includes(d.reason) : d.reason !== null) ||
