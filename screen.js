@@ -1,6 +1,6 @@
 import {releaseManager} from './releases.js?v=14'
 import {guideView} from './guide.js?v=7'
-import {studyWorkspace} from './study.js?v=15'
+import {studyWorkspace} from './study.js?v=16'
 import {reviewerManagement} from './reviewers.js?v=10'
 import {ready, provider, start, currentUser, login, logout, request} from './client.js'
 import {exportSheet} from './export.js?v=10'

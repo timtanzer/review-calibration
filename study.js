@@ -30,6 +30,21 @@ export function checkModelImport(doc){
   }
   return doc.rows
 }
+const reassessmentPrompt='5d0c7ad1ad1fa499fde8501b4149357ce07c318875fec934877f19e033b236ba'
+export function checkReassessment(doc){
+  requireOk(doc&&Object.keys(doc).sort().join(',')==='prompt_sha256,rows'&&doc.prompt_sha256===reassessmentPrompt)
+  requireOk(Array.isArray(doc.rows)&&doc.rows.length>0&&doc.rows.length<=mainTotal)
+  const seen=new Set()
+  for(const row of doc.rows){
+    requireOk(row&&Object.keys(row).sort().join(',')==='decision,input_sha256,output_sha256,reason,record')
+    const k=row.record
+    requireOk(typeof k==='string'&&/^X[0-9]{5}$/.test(k)&&Number(k.slice(1))>0&&Number(k.slice(1))<=15124&&!seen.has(k)&&
+      sha256Field(row.input_sha256)&&sha256Field(row.output_sha256)&&
+      (row.decision==='Retain'&&row.reason===''||row.decision==='Exclude'&&typeof row.reason==='string'&&/^E([1-9]|1[0-3])$/.test(row.reason)))
+    seen.add(k)
+  }
+  return {op:'store',prompt_sha256:reassessmentPrompt,rows:doc.rows}
+}
 export function checkModelTotals(d){
   requireOk(d&&['main','validation','remainder','repeat'].every(k=>valid(d[k]))&&d.validation+d.remainder===d.main&&
     d.validation<=2649&&d.remainder<=10658&&d.repeat<=100&&d.repeat<=d.validation)
@@ -41,6 +56,11 @@ const mainTotal=13196
 export function modelBreakdown(x){
   requireOk(x&&['main','total','retained','excluded','technical_failures'].every(k=>valid(x[k]))&&
     x.total===mainTotal&&x.main<=x.total&&x.retained+x.excluded===x.main&&x.technical_failures<=x.retained)
+  const extra=['reassessed','changed','original_retained','original_excluded']
+  if(extra.some(k=>k in x)){
+    requireOk(extra.every(k=>valid(x[k]))&&x.changed<=x.reassessed&&x.reassessed<=x.original_retained&&
+      x.original_retained===x.retained+x.changed&&x.original_excluded+x.changed===x.excluded)
+  }
   return x
 }
 function displayPercent(n,den){
@@ -73,7 +93,11 @@ export function modelGraph(d,chart=null){
   const split=chart?.main>0
   const percent=displayPercent(d.main,mainTotal)
   const lag=split&&chart.main<d.main
-  const detail=split?'Retained '+count(chart.retained)+', excluded '+count(chart.excluded)+' of '+count(chart.main)+' screened.':''
+  const revised=split&&chart.reassessed>0
+  const detail=split?(revised?'After reassessment. ':'')+'Retained '+count(chart.retained)+', excluded '+count(chart.excluded)+' of '+count(chart.main)+' screened.':''
+  const comparison=revised?'<p class="small"><strong>After reassessment</strong> · '+count(chart.changed)+' of '+count(chart.reassessed)+' reassessed records moved to Exclude under the stricter rule.</p>'+
+    '<details><summary>Original results</summary><p class="small">Retained '+count(chart.original_retained)+' ('+displayPercent(chart.original_retained,chart.main)+'). Excluded '+count(chart.original_excluded)+' ('+displayPercent(chart.original_excluded,chart.main)+').</p>'+
+    '<p class="small">Prompt v0.7 was applied to previously retained records. Original exclusions were unchanged. Each record counts once.</p></details>':''
   const metric=(c,t,v)=>'<div class="modelMetric"><span><i class="'+c+'"></i>'+t+'</span><strong>'+count(v)+'</strong><span>'+displayPercent(v,chart.main)+'</span></div>'
   const ring='<circle cx="120" cy="120" r="109" class="modelTrack"/>'+
     (d.main?'<circle cx="120" cy="120" r="109" pathLength="100" stroke-dasharray="'+(100*d.main/mainTotal).toFixed(5)+' 100" transform="rotate(-90 120 120)" class="modelArc"/>':'')
@@ -83,7 +107,7 @@ export function modelGraph(d,chart=null){
     '<div class="modelFigures"><div class="modelTitle">'+count(d.main)+' of '+count(mainTotal)+' screened</div>'+
     '<p class="small">'+(split?percent+' complete · ':'')+count(mainTotal-d.main)+' still to screen</p>'+
     (split?'<div class="modelLegend">'+metric('modelRetain','Retained',chart.retained)+metric('modelExclude','Excluded',chart.excluded)+'</div>'+
-      '<p class="small">The ring shows progress. The pie shows outcomes for '+(lag?'a snapshot of '+count(chart.main)+' records':'screened records')+'.</p>'+
+      comparison+(!revised||lag?'<p class="small">The ring shows progress. The pie shows outcomes for '+(lag?'a snapshot of '+count(chart.main)+' records':'screened records')+'.</p>':'')+
       (chart.technical_failures?'<p class="small">Retained includes '+count(chart.technical_failures)+' technical referrals.</p>':''):
       '<p class="small">'+(chart?'The breakdown appears after 50 saved assessments.':'You can view the totals without revealing individual decisions.')+'</p>')+
       '</div></div>'
@@ -297,7 +321,9 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       '<details><summary>Save private model results</summary>'+
       (typeof window.showOpenFilePicker==='function'?'<p class="small">Choose Astra masked.json to save new assessments each minute. Keep this tab on My screening. Leaving this page stops the sync.</p>'+btn('modelSync','Sync a results file','plain','id="modelSync"'):'')+
       '<p class="small">Use the masked results file for criteria v1.5 and prompt v0.6. Article text stays out of this upload. If interrupted, choose the same file again. Existing assessments cannot be replaced.</p>'+
-      '<label for="modelFile">Private results file</label> <input type="file" id="modelFile" accept=".json,application/json"></details></section>'
+      '<label for="modelFile">Private results file</label> <input type="file" id="modelFile" accept=".json,application/json">'+
+      '<p class="small">Use the separate v0.7 file to save reassessments. The original decisions stay on file.</p>'+
+      '<label for="reassessmentFile">Reassessment file</label> <input type="file" id="reassessmentFile" accept=".json,application/json"></details></section>'
   }
   async function modelProgress(file,action='check'){
     const target=$('modelProgress'),chart=$('modelChart'),toggle=$('modelToggle')
@@ -327,7 +353,17 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       if(action!=='tick')say('Checking private progress…')
       let d=await rpc({op:'status'})
       if(!fresh()) return
-      if(file){
+      if(file&&action==='reassess'){
+        requireOk(file.size>0&&file.size<=4000000)
+        const p=checkReassessment(JSON.parse(await file.text()))
+        if(!fresh())return
+        say('Checking reassessments against saved records…')
+        const saved=await request('review_model_reassessment',{p})
+        requireOk(saved?.saved===p.rows.length)
+        confirmed=true
+        if(!fresh())return
+        d=await rpc({op:'status'})
+      }else if(file){
         requireOk(file.size>0&&file.size<=6000000)
         const rows=checkModelImport(JSON.parse(await file.text()))
         for(let i=0;i<rows.length;i+=200){
@@ -354,11 +390,13 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
         }
       }
       draw(d,null)
+      if(confirmed&&action==='reassess')say('Reassessments saved. '+count(d.main)+' records screened. Select Show retained and excluded to view the revised totals.')
     }
     const fail=()=>say(file?'Save interrupted. Check progress before retrying the same masked results file.':'Progress unavailable. Try again after signing in.',true)
     if(['init','tick'].includes(action))await task().catch(fail)
     else await busy(task,fail)
-    if(file&&fresh()&&$('modelFile')) $('modelFile').value=''
+    const field=action==='reassess'?'reassessmentFile':'modelFile'
+    if(file&&fresh()&&$(field)) $(field).value=''
     return fresh()&&confirmed
   }
   function renderBoard(note=''){
@@ -624,6 +662,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
   function change(e){
     if(isBusy()||failure) return
     if(e.target.id==='modelFile'&&e.target.files?.[0]) return modelProgress(e.target.files[0])
+    if(e.target.id==='reassessmentFile'&&e.target.files?.[0]) return modelProgress(e.target.files[0],'reassess')
     if(e.target.id==='library') return loadLibrary(e.target.files[0])
     if(!current||e.target.id!=='studyReason') return
     if(!isText(current.summary)&&context().materials.reasons.includes(e.target.value)) return choose('Exclude',e.target.value)
