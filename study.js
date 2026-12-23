@@ -122,6 +122,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
   document.addEventListener('visibilitychange',tick)
   modal.addEventListener('close',tick)
   function leave(){
+    endSync()
     current=board=compare=failure=null
     choosing=false
     clock.reset()
@@ -194,8 +195,96 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       (locked&&q.can_read?btn('export','Download backup','plain',forQ(q)):'')+'</div></section>'
   }
   // Aggregate-only model progress. This has no access to a human decision or release.
+  let syncFile=null,syncRows=new Map(),timer=null,reading=false
+  function syncNote(msg){
+    const notice=$('modelSyncNote')
+    if(notice)notice.textContent=msg
+  }
+  function endSync(){
+    if(timer!==null)window.clearInterval(timer)
+    timer=null
+    reading=false
+    syncRows.clear()
+    syncFile=null
+  }
+  function showSyncButton(){
+    if($('modelSync'))$('modelSync').textContent=syncFile?'Stop syncing':'Sync a results file'
+  }
+  function scheduleRefresh(){
+    if(typeof window.setInterval!=='function'||timer!==null||!window.document?.defaultView)return
+    timer=window.setInterval(()=>{
+      if(!active()||!$('modelProgress')||board?.slot!==1||current||context().sheet?.slot!==1){
+        endSync()
+        return
+      }
+      if(isBusy()||reading||modal.open)return
+      if(syncFile)void readSync()
+      else if(!document.hidden)void modelProgress(null,'tick')
+    },60000)
+    timer?.unref?.()
+  }
+  async function chooseSync(){
+    if(context().sheet.slot!==1||board?.slot!==1||!$('modelSync')||current||!active()||isBusy())return
+    if(syncFile){
+      endSync()
+      showSyncButton()
+      scheduleRefresh()
+      syncNote('File sync stopped. Saved assessments remain on the server.')
+      return
+    }
+    const old=$('modelSync')
+    try{
+      const [handle]=await window.showOpenFilePicker({multiple:false,excludeAcceptAllOption:true,
+        types:[{description:'Masked screening results',accept:{'application/json':['.json']}}]})
+      if(!active()||context().sheet?.slot!==1||$('modelSync')!==old)return
+      requireOk(handle.name==='Astra masked.json')
+      syncFile=handle
+      showSyncButton()
+      await readSync()
+    }catch(e){
+      if(e?.name!=='AbortError')syncNote('Choose Astra masked.json or use the single upload option.')
+    }
+  }
+  async function readSync(){
+    if(!syncFile||isBusy()||reading)return
+    const handle=syncFile
+    reading=true
+    try{
+      const file=await handle.getFile()
+      if(handle!==syncFile||isBusy()||!active()||!$('modelSync'))return
+      requireOk(file.name==='Astra masked.json'&&file.size>0&&file.size<=6000000)
+      const raw=checkModelImport(JSON.parse(await file.text()))
+      if(handle!==syncFile||isBusy()||!active()||!$('modelSync'))return
+      const updated=new Map(),added=[]
+      for(const row of raw){
+        const key=row.record+':'+row.phase,sig=JSON.stringify(row)
+        requireOk(!syncRows.has(key)||syncRows.get(key)===sig)
+        if(!syncRows.has(key))added.push(row)
+        updated.set(key,sig)
+      }
+      for(const key of syncRows.keys())requireOk(updated.has(key))
+      if(added.length){
+        const ok=await modelProgress(new Blob([JSON.stringify({...fixedAstra,rows:added})]),'sync')
+        if(handle!==syncFile)return
+        requireOk(ok)
+      }
+      syncRows=updated
+      if(raw.length===mainTotal+91){
+        endSync()
+        scheduleRefresh()
+        showSyncButton()
+        syncNote('Sync complete. The saved total includes every planned assessment.')
+      }else{
+        syncNote('Syncing new assessments from the selected file every minute while this dashboard stays open.')
+      }
+    }catch(e){
+      if(handle!==syncFile)return
+      syncNote('Sync interrupted. The same file will be checked again in one minute. Use Check progress to confirm saved totals.')
+    }finally{reading=false}
+  }
   let frame=0,showSplit=false,lastCounts=null
   function modelPanel(){
+    endSync()
     frame++
     showSplit=false
     lastCounts=null
@@ -204,7 +293,9 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       '<div id="modelChart"></div>'+
       '<div class="modelTools">'+btn('modelSplit','Show retained and excluded','link','id="modelToggle" aria-controls="modelChart" aria-expanded="false"')+'</div>'+
       '<p id="modelProgress" role="status" class="small">Loading saved totals…</p>'+
+      '<p class="small" role="status" id="modelSyncNote"></p>'+
       '<details><summary>Save private model results</summary>'+
+      (typeof window.showOpenFilePicker==='function'?'<p class="small">Choose Astra masked.json to save new assessments each minute. Keep this tab on My screening. Leaving this page stops the sync.</p>'+btn('modelSync','Sync a results file','plain','id="modelSync"'):'')+
       '<p class="small">Use the masked results file for criteria v1.5 and prompt v0.6. Article text stays out of this upload. If interrupted, choose the same file again. Existing assessments cannot be replaced.</p>'+
       '<label for="modelFile">Private results file</label> <input type="file" id="modelFile" accept=".json,application/json"></details></section>'
   }
@@ -230,9 +321,10 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       say(count(d.main)+' records saved. Validation '+count(d.validation)+' · Remainder '+count(d.remainder)+' · Separate repeats '+count(d.repeat)+'.'+(split&&split.main<d.main?' Outcome totals refresh in groups of at least 50.':''))
     }
     if(action==='split'&&showSplit){draw(lastCounts,null);return}
+    let confirmed=false
     const want=action==='split'||showSplit
     const task=async()=>{
-      say('Checking private progress…')
+      if(action!=='tick')say('Checking private progress…')
       let d=await rpc({op:'status'})
       if(!fresh()) return
       if(file){
@@ -246,6 +338,7 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
         const final=await rpc({op:'status'})
         requireOk(['main','validation','remainder','repeat'].every(k=>final[k]>=d[k]))
         d=final
+        confirmed=true
       }
       if(!fresh())return
       if(want){
@@ -263,9 +356,10 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       draw(d,null)
     }
     const fail=()=>say(file?'Save interrupted. Check progress before retrying the same masked results file.':'Progress unavailable. Try again after signing in.',true)
-    if(action==='init')await task().catch(fail)
+    if(['init','tick'].includes(action))await task().catch(fail)
     else await busy(task,fail)
-    if(fresh()&&$('modelFile')) $('modelFile').value=''
+    if(file&&fresh()&&$('modelFile')) $('modelFile').value=''
+    return fresh()&&confirmed
   }
   function renderBoard(note=''){
     const {sheet}=context(), mine=board.queues.filter(q=>!isTest(q))
@@ -291,7 +385,8 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       (lead?modelPanel():'')+
       (test?'<section class="testPanel"><div><h2>Check automatic saving</h2><p class="small">Two fictional examples. These decisions stay separate from your calibration and the study.</p></div>'+btn('open','Open test','plain',forQ(test)+' data-pos="'+(test.next||1)+'"')+'</section>':'')+
       '<p class="small">Sign out on shared devices. Keep any downloaded backups private.</p></section>'
-    if(lead) void modelProgress(null,'init')
+    if(lead){scheduleRefresh()
+      void modelProgress(null,'init')}
     jump()
   }
   async function dashboard(note=''){
@@ -583,10 +678,11 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       return choose('Exclude',reason)
     }
     if(!canLeave()) return
+    if(a==='modelSync') return chooseSync()
     if(a==='modelSplit') return modelProgress(null,'split')
     if(a==='modelStatus') return modelProgress()
     if(a==='home') return dashboard()
-    if(a==='open') return open(el.dataset.queue,Number(el.dataset.pos))
+    if(a==='open'){endSync();return open(el.dataset.queue,Number(el.dataset.pos))}
     if(a==='history') return history()
     if(a==='confirm'){
       const q=qByName(el.dataset.queue)
