@@ -15,14 +15,16 @@ const credit='The review uses the 15,124 records in search v1.1, compiled from 1
 const fixedAstra={edition,model:'gpt-6.3-astra',effort:'ultra',prompt_sha256:'e41cebf639201541ef58bd7da0febde0063aed03e0acdee4b1f0fbf74a5e25ba'}
 const sha256Field=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
 export function checkModelImport(doc){
-  requireOk(doc&&Object.keys(doc).length===5&&Object.entries(fixedAstra).every(([k,v])=>doc[k]===v))
+  requireOk(doc&&Object.keys(doc).sort().join(',')==='edition,effort,model,prompt_sha256,rows')
+  requireOk(doc.edition===edition&&doc.model===fixedAstra.model&&doc.effort===fixedAstra.effort)
+  requireOk(doc.prompt_sha256===fixedAstra.prompt_sha256||doc.prompt_sha256===reassessmentPrompt)
   requireOk(Array.isArray(doc.rows)&&doc.rows.length>=1&&doc.rows.length<=13407)
   const seen=new Set()
   for(const row of doc.rows){
     requireOk(row&&Object.keys(row).sort().join(',')==='decision,input_sha256,output_sha256,phase,reason,record,technical_fail')
     const id=row.record, item=id+'/'+row.phase
     requireOk(typeof id==='string'&&/^X[0-9]{5}$/.test(id)&&Number(id.slice(1))>0&&Number(id.slice(1))<=15124&&
-      ['main','repeat'].includes(row.phase)&&!seen.has(item)&&typeof row.technical_fail==='boolean'&&
+      (row.phase==='main'||row.phase==='repeat'&&doc.prompt_sha256===fixedAstra.prompt_sha256)&&!seen.has(item)&&typeof row.technical_fail==='boolean'&&
       sha256Field(row.input_sha256)&&sha256Field(row.output_sha256)&&
       (row.decision==='Retain'&&row.reason===''||row.decision==='Exclude'&&!row.technical_fail&&
        typeof row.reason==='string'&&/^E([1-9]|1[0-3])$/.test(row.reason)))
@@ -97,7 +99,7 @@ export function modelGraph(d,chart=null){
   const detail=split?(revised?'After reassessment. ':'')+'Retained '+count(chart.retained)+', excluded '+count(chart.excluded)+' of '+count(chart.main)+' screened.':''
   const comparison=revised?'<p class="small"><strong>After reassessment</strong> · '+count(chart.changed)+' of '+count(chart.reassessed)+' reassessed records moved to Exclude under the stricter rule.</p>'+
     '<details><summary>Original results</summary><p class="small">Retained '+count(chart.original_retained)+' ('+displayPercent(chart.original_retained,chart.main)+'). Excluded '+count(chart.original_excluded)+' ('+displayPercent(chart.original_excluded,chart.main)+').</p>'+
-    '<p class="small">Prompt v0.7 was applied to previously retained records. Original exclusions were unchanged. Each record counts once.</p></details>':''
+    '<p class="small">For the initial batch, Astra reassessed all retained records and carried forward the exclusions. Later records use v0.7 on the first reading and count once in both totals.</p></details>':''
   const metric=(c,t,v)=>'<div class="modelMetric"><span><i class="'+c+'"></i>'+t+'</span><strong>'+count(v)+'</strong><span>'+displayPercent(v,chart.main)+'</span></div>'
   const ring='<circle cx="120" cy="120" r="109" class="modelTrack"/>'+
     (d.main?'<circle cx="120" cy="120" r="109" pathLength="100" stroke-dasharray="'+(100*d.main/mainTotal).toFixed(5)+' 100" transform="rotate(-90 120 120)" class="modelArc"/>':'')
@@ -277,18 +279,18 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       const file=await handle.getFile()
       if(handle!==syncFile||isBusy()||!active()||!$('modelSync'))return
       requireOk(file.name==='Astra masked.json'&&file.size>0&&file.size<=6000000)
-      const raw=checkModelImport(JSON.parse(await file.text()))
+      const doc=JSON.parse(await file.text()),raw=checkModelImport(doc)
       if(handle!==syncFile||isBusy()||!active()||!$('modelSync'))return
       const updated=new Map(),added=[]
       for(const row of raw){
-        const key=row.record+':'+row.phase,sig=JSON.stringify(row)
+        const key=row.record+':'+row.phase,sig=doc.prompt_sha256+':'+JSON.stringify(row)
         requireOk(!syncRows.has(key)||syncRows.get(key)===sig)
         if(!syncRows.has(key))added.push(row)
         updated.set(key,sig)
       }
       for(const key of syncRows.keys())requireOk(updated.has(key))
       if(added.length){
-        const ok=await modelProgress(new Blob([JSON.stringify({...fixedAstra,rows:added})]),'sync')
+        const ok=await modelProgress(new Blob([JSON.stringify({...fixedAstra,prompt_sha256:doc.prompt_sha256,rows:added})]),'sync')
         if(handle!==syncFile)return
         requireOk(ok)
       }
@@ -320,9 +322,9 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
       '<p class="small" role="status" id="modelSyncNote"></p>'+
       '<details><summary>Save private model results</summary>'+
       (typeof window.showOpenFilePicker==='function'?'<p class="small">Choose Astra masked.json to save new assessments each minute. Keep this tab on My screening. Leaving this page stops the sync.</p>'+btn('modelSync','Sync a results file','plain','id="modelSync"'):'')+
-      '<p class="small">Use the masked results file for criteria v1.5 and prompt v0.6. Article text stays out of this upload. If interrupted, choose the same file again. Existing assessments cannot be replaced.</p>'+
+      '<p class="small">Use the masked v0.7 results file for new screening. The original decisions remain on record. If the upload stops, choose the same file again.</p>'+
       '<label for="modelFile">Private results file</label> <input type="file" id="modelFile" accept=".json,application/json">'+
-      '<p class="small">Use the separate v0.7 file to save reassessments. The original decisions stay on file.</p>'+
+      '<p class="small">Use the separate reassessment file only for records originally retained in the first batch.</p>'+
       '<label for="reassessmentFile">Reassessment file</label> <input type="file" id="reassessmentFile" accept=".json,application/json"></details></section>'
   }
   async function modelProgress(file,action='check'){
@@ -365,11 +367,11 @@ export function studyWorkspace({main,modal,html:h,button,dialog,icon,stamp,jump,
         d=await rpc({op:'status'})
       }else if(file){
         requireOk(file.size>0&&file.size<=6000000)
-        const rows=checkModelImport(JSON.parse(await file.text()))
+        const doc=JSON.parse(await file.text()),rows=checkModelImport(doc)
         for(let i=0;i<rows.length;i+=200){
           if(!fresh())return
           say('Saving masked results. '+count(i)+' of '+count(rows.length)+' checked.')
-          d=await rpc({op:'store',...fixedAstra,rows:rows.slice(i,i+200)})
+          d=await rpc({op:'store',...fixedAstra,prompt_sha256:doc.prompt_sha256,rows:rows.slice(i,i+200)})
         }
         const final=await rpc({op:'status'})
         requireOk(['main','validation','remainder','repeat'].every(k=>final[k]>=d[k]))
